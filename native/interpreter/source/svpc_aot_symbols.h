@@ -1,0 +1,7 @@
+﻿STATIC_MONO_SYM(mono_aot_module_BmFont_info);
+STATIC_MONO_SYM(mono_aot_module_MonoGame_Framework_info);
+STATIC_MONO_SYM(mono_aot_module_Stardew_20_Valley_info);
+STATIC_MONO_SYM(mono_aot_module_StardewValley_GameData_info);
+STATIC_MONO_SYM(mono_aot_module_System_Private_CoreLib_info);
+STATIC_MONO_SYM(mono_aot_module_System_Private_Xml_info);
+STATIC_MONO_SYM(mono_aot_module_xTile_info);
