@@ -11,5 +11,5 @@
 - [StbImageSharp](https://github.com/StbSharp/StbImageSharp) by Roman Shapiro (Public Domain / MIT)
 
 Not included (user-supplied):
-- Stardew Valley (© ConcernedApe)
+- Stardew Valley ((c) ConcernedApe)
 - SMAPI by Pathoschild (LGPL-3.0)
