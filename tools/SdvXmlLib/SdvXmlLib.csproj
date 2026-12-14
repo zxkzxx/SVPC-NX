@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>SVPC-NX.XmlSerializers</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NoWarn>CS0162;CS0168;CS0219;CS0612;CS0618;CS1591</NoWarn>
+    <GameDir Condition="'$(GameDir)' == ''">$(STARDEW_PATH)</GameDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Stardew Valley"><HintPath>$(GameDir)\Stardew Valley.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MonoGame.Framework"><HintPath>$(GameDir)\MonoGame.Framework.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="xTile"><HintPath>$(GameDir)\xTile.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="StardewValley.GameData"><HintPath>$(GameDir)\StardewValley.GameData.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="BmFont"><HintPath>$(GameDir)\BmFont.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

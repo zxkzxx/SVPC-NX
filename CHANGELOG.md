@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- Added portable `SdvXmlGen` and `SdvXmlLib` to generate `SVPC-NX.XmlSerializers.dll` locally from user game files.
+- Added `scripts/build_aot.sh` to AOT-compile all 7 core assemblies in one command.
+- Updated `SvpcPatcher` with `--launcher`, `--xml`, `--copy-content`, automatic `mono/config.ini` generation, and a self-copy guard.
+
 ## 0.1.0
 
 Initial source release.

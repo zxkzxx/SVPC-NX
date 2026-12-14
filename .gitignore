@@ -16,3 +16,4 @@ stage_sd/
 aot_build/
 release/
 *.log
+GeneratedSerializers.cs

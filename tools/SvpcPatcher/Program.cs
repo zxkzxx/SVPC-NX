@@ -5,18 +5,31 @@ using System.Linq;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
+static void CopyIfDifferent(string src, string dst) {
+    if (!string.Equals(Path.GetFullPath(src), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase))
+        File.Copy(src, dst, true);
+}
+
 if (args.Length < 2) {
-    Console.WriteLine("SVPC-NX Patcher (0.1.0)");
-    Console.WriteLine("Usage: SvpcPatcher <Steam_Stardew_Valley_Dir> <Output_SD_Root> [--bridge <path_to_SVPC-NX.SmapiBridge.dll>]");
+    Console.WriteLine("SVPC-NX Patcher (0.2.0)");
+    Console.WriteLine("Usage: SvpcPatcher <Steam_Stardew_Valley_Dir> <Output_SD_Root> [--bridge <dll>] [--launcher <dll>] [--xml <dll>] [--copy-content]");
     return 1;
 }
 
-string steamDir = Path.GetFullPath(args[0]);
-string outRoot  = Path.GetFullPath(args[1]);
-string outGame  = Path.Combine(outRoot, "switch", "SVPC-NX");
-string outInt   = Path.Combine(outGame, "smapi-internal");
-string bridgeArg = null;
-for (int i = 2; i < args.Length - 1; i++) if (args[i] == "--bridge") bridgeArg = Path.GetFullPath(args[i + 1]);
+string steamDir    = Path.GetFullPath(args[0]);
+string outRoot     = Path.GetFullPath(args[1]);
+string outGame     = Path.Combine(outRoot, "switch", "SVPC-NX");
+string outInt      = Path.Combine(outGame, "smapi-internal");
+string bridgeArg   = null;
+string launcherArg = null;
+string xmlArg      = null;
+bool copyContent   = false;
+for (int i = 2; i < args.Length; i++) {
+    if (args[i] == "--bridge" && i + 1 < args.Length) bridgeArg = Path.GetFullPath(args[++i]);
+    else if (args[i] == "--launcher" && i + 1 < args.Length) launcherArg = Path.GetFullPath(args[++i]);
+    else if (args[i] == "--xml" && i + 1 < args.Length) xmlArg = Path.GetFullPath(args[++i]);
+    else if (args[i] == "--copy-content") copyContent = true;
+}
 
 if (!File.Exists(Path.Combine(steamDir, "Stardew Valley.dll"))) {
     Console.Error.WriteLine("[ERROR] Stardew Valley.dll not found in: " + steamDir);
@@ -26,11 +39,22 @@ Directory.CreateDirectory(outGame);
 Directory.CreateDirectory(outInt);
 
 string bridgeDll = Path.Combine(outGame, "SVPC-NX.SmapiBridge.dll");
-if (bridgeArg != null && File.Exists(bridgeArg)) File.Copy(bridgeArg, bridgeDll, true);
+if (bridgeArg != null && File.Exists(bridgeArg)) CopyIfDifferent(bridgeArg, bridgeDll);
 else if (!File.Exists(bridgeDll)) {
     string besideExe = Path.Combine(AppContext.BaseDirectory, "SVPC-NX.SmapiBridge.dll");
-    if (File.Exists(besideExe)) File.Copy(besideExe, bridgeDll, true);
+    if (File.Exists(besideExe)) CopyIfDifferent(besideExe, bridgeDll);
 }
+
+void TryCopyOptional(string argPath, string fileName) {
+    string dst = Path.Combine(outGame, fileName);
+    if (argPath != null && File.Exists(argPath)) CopyIfDifferent(argPath, dst);
+    else if (!File.Exists(dst)) {
+        string beside = Path.Combine(AppContext.BaseDirectory, fileName);
+        if (File.Exists(beside)) CopyIfDifferent(beside, dst);
+    }
+}
+TryCopyOptional(launcherArg, "SVPC-NX.Launcher.dll");
+TryCopyOptional(xmlArg, "SVPC-NX.XmlSerializers.dll");
 
 // --- Step 1: Copy required vanilla DLLs (read-only from Steam) ---
 string[] baseFiles = {
@@ -335,5 +359,28 @@ using var bridgeAsm = AssemblyDefinition.ReadAssembly(bridgeDll, new ReaderParam
     asm.Write(dstSmapi + ".tmp"); File.Move(dstSmapi + ".tmp", dstSmapi, true);
     Console.WriteLine($"[4/4] Patched StardewModdingAPI.dll (Patches 1-12 clean) -> {new FileInfo(dstSmapi).Length:N0} B");
 }
-Console.WriteLine("ALL DONE! Copy Content\\ from your Steam Stardew Valley folder into switch\\SVPC-NX\\Content\\, then copy to your Switch SD card.");
+string monoDir = Path.Combine(outRoot, "mono");
+Directory.CreateDirectory(monoDir);
+string iniPath = Path.Combine(monoDir, "config.ini");
+if (!File.Exists(iniPath)) {
+    File.WriteAllText(iniPath, "logging = false\nexit_process_on_end = true\ndefault_assembly = /switch/SVPC-NX/SVPC-NX.Launcher.dll\n");
+}
+if (copyContent) {
+    string srcContent = Path.Combine(steamDir, "Content");
+    string dstContent = Path.Combine(outGame, "Content");
+    if (Directory.Exists(srcContent)) {
+        int copiedC = 0;
+        foreach (var file in Directory.EnumerateFiles(srcContent, "*", SearchOption.AllDirectories)) {
+            string rel = Path.GetRelativePath(srcContent, file);
+            string target = Path.Combine(dstContent, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            if (!File.Exists(target) || new FileInfo(target).Length != new FileInfo(file).Length) {
+                File.Copy(file, target, true);
+                copiedC++;
+            }
+        }
+        Console.WriteLine($"[Content] Synced {copiedC} files to switch\\SVPC-NX\\Content\\.");
+    }
+}
+Console.WriteLine(copyContent ? "ALL DONE! Copy the output folder to your Switch SD card." : "ALL DONE! Copy Content\\ from your Steam Stardew Valley folder into switch\\SVPC-NX\\Content\\ (or re-run with --copy-content), then copy to your Switch SD card.");
 return 0;

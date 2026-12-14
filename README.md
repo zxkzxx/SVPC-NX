@@ -6,7 +6,7 @@ No game files, SMAPI binaries, or prebuilt `.nro` are included in this repositor
 
 ## Status
 
-This is an early release (`0.1.0`) and is not fully stable yet. Expect bugs, slow initial loading with mods, and occasional frame drops. Back up your saves before using it.
+This is an early release and is not fully stable yet. Expect bugs, slow initial loading with mods, and occasional frame drops. Back up your saves before using it.
 
 What works:
 - Vanilla Stardew Valley PC 1.6.15 gameplay, saves, audio, and controller input.
@@ -25,28 +25,38 @@ You will need:
 - `devkitPro` (`devkitA64`, `libnx`, `switch-sdl2`, `switch-sdl2_image`, `switch-mesa`, `switch-openal-soft`, `switch-lz4`, `switch-tools`)
 - Linux x64 or WSL (for `mono-aot-cross`)
 
-1. Build `SmapiBridge`, `SdvLauncher`, and `SvpcPatcher`:
+1. Build `SmapiBridge`, `SdvLauncher`, `SdvXmlGen`, and `SvpcPatcher`:
    ```bash
    dotnet build tools/SmapiBridge/SmapiBridge.csproj -c Release -p:GamePath="<stardew-valley-dir>"
    dotnet build tools/SdvLauncher/SdvLauncher.csproj -c Release
+   dotnet build tools/SdvXmlGen/SdvXmlGen.csproj -c Release
    dotnet build tools/SvpcPatcher/SvpcPatcher.csproj -c Release
    ```
 
-2. Run `SvpcPatcher` to copy and patch the game and SMAPI files from your Steam folder:
+2. Run `SvpcPatcher` to copy and patch the game and SMAPI files from your Steam folder (add `--copy-content` to also copy `Content/`):
    ```bash
-   dotnet tools/SvpcPatcher/bin/Release/net9.0/SvpcPatcher.dll "<stardew-valley-dir>" "<output-dir>" --bridge tools/SmapiBridge/bin/Release/net9.0/SVPC-NX.SmapiBridge.dll
+   dotnet tools/SvpcPatcher/bin/Release/net9.0/SvpcPatcher.dll "<stardew-valley-dir>" "<output-dir>" --bridge tools/SmapiBridge/bin/Release/net9.0/SVPC-NX.SmapiBridge.dll --launcher tools/SdvLauncher/bin/Release/net9.0/SVPC-NX.Launcher.dll
    ```
 
-3. Build `mono-nx` for `libnx-arm64`, then AOT-compile `System.Private.CoreLib`, `System.Private.Xml`, `MonoGame.Framework`, `Stardew Valley`, `StardewValley.GameData`, `xTile`, and `BmFont` into `.o` files. Keep `StardewModdingAPI.dll` un-AOT.
-
-4. Copy `native/interpreter/` into your `mono-nx/native/interpreter/` directory and build `SVPC-NX.nro`:
+3. Generate and build `SVPC-NX.XmlSerializers.dll`:
    ```bash
-   make TARGET=SVPC-NX APP_TITLE="SVPC-NX" APP_AUTHOR="zxkzxx" APP_VERSION="0.1.0" ICON=svpc_icon.jpg
+   dotnet tools/SdvXmlGen/bin/Release/net9.0/SdvXmlGen.dll "<output-dir>/switch/SVPC-NX" tools/SdvXmlLib/GeneratedSerializers.cs
+   dotnet build tools/SdvXmlLib/SdvXmlLib.csproj -c Release -p:GameDir="<output-dir>/switch/SVPC-NX" -o "<output-dir>/switch/SVPC-NX"
+   ```
+
+4. Build `mono-nx` for `libnx-arm64`, then AOT-compile the 7 core assemblies into `.o` files (leave `StardewModdingAPI.dll` un-AOT):
+   ```bash
+   ./scripts/build_aot.sh "<path-to-mono-aot-cross>" "<mono-nx-bcl-dir>" "<output-dir>/switch/SVPC-NX" "<aot-obj-dir>"
+   ```
+
+5. Copy `native/interpreter/` into your `mono-nx/native/interpreter/` directory and build `SVPC-NX.nro`:
+   ```bash
+   make TARGET=SVPC-NX APP_TITLE="SVPC-NX" APP_AUTHOR="zxkzxx" APP_VERSION="0.2.0" ICON=svpc_icon.jpg
    ```
 
 ## Installation
 
-Copy `Content/` from your Steam Stardew Valley folder into `sdmc:/switch/SVPC-NX/Content/`, then place `SVPC-NX.nro`, `mono/config.ini`, and the patched files on your SD card:
+Copy `Content/` from your Steam Stardew Valley folder into `sdmc:/switch/SVPC-NX/Content/` (if you did not use `--copy-content`), then place `SVPC-NX.nro`, `mono/config.ini`, and the patched files on your SD card:
 
 ```text
 sdmc:/
