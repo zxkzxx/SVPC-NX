@@ -1,0 +1,191 @@
+diff --git a/native/shared/dl_shim.c b/native/shared/dl_shim.c
+index c22073f..868ec93 100644
+--- a/native/shared/dl_shim.c
++++ b/native/shared/dl_shim.c
+@@ -1,5 +1,68 @@
+ #include "core.h"
+ #include "dl_shim.h"
++#include <lz4.h>
++#if defined(DLSHIM_SDL2)
++#include <SDL.h>
++static int svpc_SDL_Init(Uint32 flags) {
++    int r = SDL_Init(flags);
++    if (r == 0 && (flags & (SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER))) {
++        if (SDL_NumJoysticks() > 0) {
++            SDL_Event ev;
++            SDL_zero(ev);
++            ev.type = SDL_JOYDEVICEADDED;
++            ev.jdevice.which = 0;
++            SDL_PushEvent(&ev);
++        }
++    }
++    return r;
++}
++#include <switch.h>
++static void svpc_get_target_res(int *w, int *h) {
++    if (appletGetOperationMode() == AppletOperationMode_Console) {
++        *w = 1920; *h = 1080;
++    } else {
++        *w = 1280; *h = 720;
++    }
++}
++static int svpc_SDL_GetCurrentDisplayMode(int displayIndex, SDL_DisplayMode *mode) {
++    int r = SDL_GetCurrentDisplayMode(displayIndex, mode);
++    if (r == 0 && mode) svpc_get_target_res(&mode->w, &mode->h);
++    return r;
++}
++static int svpc_SDL_GetDisplayMode(int displayIndex, int modeIndex, SDL_DisplayMode *mode) {
++    int r = SDL_GetDisplayMode(displayIndex, modeIndex, mode);
++    if (r == 0 && mode) svpc_get_target_res(&mode->w, &mode->h);
++    return r;
++}
++static int svpc_SDL_GetDisplayBounds(int displayIndex, SDL_Rect *rect) {
++    int r = SDL_GetDisplayBounds(displayIndex, rect);
++    if (r == 0 && rect) {
++        rect->x = 0; rect->y = 0;
++        svpc_get_target_res(&rect->w, &rect->h);
++    }
++    return r;
++}
++static SDL_Window* svpc_SDL_CreateWindow(const char *title, int x, int y, int w, int h, Uint32 flags) {
++    int tw, th;
++    svpc_get_target_res(&tw, &th);
++    (void)w; (void)h;
++    return SDL_CreateWindow(title, x, y, tw, th, flags);
++}
++static void svpc_SDL_SetWindowSize(SDL_Window *window, int w, int h) {
++    int tw, th, cw = 0, ch = 0;
++    svpc_get_target_res(&tw, &th);
++    (void)w; (void)h;
++    SDL_GetWindowSize(window, &cw, &ch);
++    if (cw == tw && ch == th) return;
++    SDL_SetWindowSize(window, tw, th);
++}
++static void* svpc_SDL_GL_CreateContext(void *window) {
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
++    return SDL_GL_CreateContext((SDL_Window *)window);
++}
++#endif
+ 
+ #define REGISTER_LIBRARY(name, string, id) \
+ 	const intptr_t LibHandle_##name = (intptr_t)(0xABC00000 | id); \
+@@ -19,6 +82,9 @@ REGISTER_LIBRARY(Internal, "__Internal", 0x02)
+ REGISTER_LIBRARY(SystemNative, "libSystem.Native", 0x03)
+ REGISTER_LIBRARY(GlobalizationNative, "libSystem.Globalization.Native", 0x04)
+ REGISTER_LIBRARY(CompressionNative, "libSystem.IO.Compression.Native", 0x05)
++REGISTER_LIBRARY(Libdl, "libdl.so.2", 0x200)
++REGISTER_LIBRARY(Libc, "libc", 0x201)
++REGISTER_LIBRARY(LwjglLz4, "liblwjgl_lz4", 0x202)
+ 
+ // Optional libraries.
+ // Don't forget to also register them in the LoadLibrary and GetSymbol functions below, otherwise they won't be found.
+@@ -53,6 +119,19 @@ void *dlshim_loadLibrary(const char *name, int flags, char **err, void *user_dat
+     CHECK_LIB_NAME(name, SystemNative);
+     CHECK_LIB_NAME(name, GlobalizationNative);
+     CHECK_LIB_NAME(name, CompressionNative);
++    if (strstr(name, "libdl") || strstr(name, "libSystem.dylib")) return (void *)LibHandle_Libdl;
++    if (strcmp(name, "libc") == 0 || strstr(name, "libc.so")) return (void *)LibHandle_Libc;
++    if (strstr(name, "lwjgl_lz4")) return (void *)LibHandle_LwjglLz4;
++#if defined(DLSHIM_SDL2)
++    if (strstr(name, "SDL2") || strstr(name, "sdl2")) return (void *)LibHandle_SDL2;
++#endif
++#if defined(DLSHIM_OPENAL)
++    if (strstr(name, "openal") || strstr(name, "OpenAL") || strstr(name, "soft_oal")) return (void *)LibHandle_OpenAl;
++#endif
++#if defined(DLSHIM_OPENGL)
++    if (strstr(name, "libGL") || strstr(name, "OpenGL")) return (void *)LibHandle_Glad;
++    if (strstr(name, "libEGL")) return (void *)LibHandle_Egl;
++#endif
+ 
+     #if defined(DLSHIM_SDL2)
+ 	CHECK_LIB_NAME(name, SDL2);
+@@ -98,7 +177,23 @@ void *dlshim_getSymbol(void *handle, const char *name, char **err, void *user_da
+ 		break;
+ 
+ 	if (!handle)
+-		return NULL;
++                return NULL;
++#if defined(DLSHIM_SDL2)
++        if ((intptr_t)handle == LibHandle_SDL2 && strcmp(name, "SDL_Init") == 0)
++                return (void *)svpc_SDL_Init;
++                if ((intptr_t)handle == LibHandle_SDL2 && strcmp(name, "SDL_GL_CreateContext") == 0)
++                return (void *)svpc_SDL_GL_CreateContext;
++        if ((intptr_t)handle == LibHandle_SDL2 && strcmp(name, "SDL_GetCurrentDisplayMode") == 0)
++                return (void *)svpc_SDL_GetCurrentDisplayMode;
++        if ((intptr_t)handle == LibHandle_SDL2 && strcmp(name, "SDL_GetDisplayMode") == 0)
++                return (void *)svpc_SDL_GetDisplayMode;
++        if ((intptr_t)handle == LibHandle_SDL2 && strcmp(name, "SDL_GetDisplayBounds") == 0)
++                return (void *)svpc_SDL_GetDisplayBounds;
++        if ((intptr_t)handle == LibHandle_SDL2 && strcmp(name, "SDL_CreateWindow") == 0)
++                return (void *)svpc_SDL_CreateWindow;
++        if ((intptr_t)handle == LibHandle_SDL2 && strcmp(name, "SDL_SetWindowSize") == 0)
++                return (void *)svpc_SDL_SetWindowSize;
++#endif
+ 
+ 	switch ((intptr_t)handle)
+ 	{		
+@@ -107,6 +202,9 @@ void *dlshim_getSymbol(void *handle, const char *name, char **err, void *user_da
+ 		CHECK_LIB_SYMBOL(SystemNative)
+ 		CHECK_LIB_SYMBOL(GlobalizationNative)
+ 		CHECK_LIB_SYMBOL(CompressionNative)
++		CHECK_LIB_SYMBOL(Libdl)
++		CHECK_LIB_SYMBOL(Libc)
++		CHECK_LIB_SYMBOL(LwjglLz4)
+ 
+ 	#if defined(DLSHIM_SDL2)
+ 		CHECK_LIB_SYMBOL(SDL2)
+@@ -150,4 +248,51 @@ void* getsym_Internal(const char *name)
+     else if (strcmp(name, "console_update") == 0) return(void *)console_update;
+ 
+ 	return NULL;
++}
++
++// === SVPC-NX MonoGame DesktopGL Bridge ===
++static void* svpc_dlopen(const char *filename, int flags) {
++    return dlshim_loadLibrary(filename, flags, NULL, NULL);
++}
++static void* svpc_dlsym(void *handle, const char *symbol) {
++    return dlshim_getSymbol(handle, symbol, NULL, NULL);
++}
++static int svpc_dlclose(void *handle) {
++    (void)handle;
++    return 0;
++}
++void* getsym_Libdl(const char *name) {
++    if (strcmp(name, "dlopen") == 0) return (void *)svpc_dlopen;
++    if (strcmp(name, "dlsym") == 0) return (void *)svpc_dlsym;
++    if (strcmp(name, "dlclose") == 0) return (void *)svpc_dlclose;
++    return NULL;
++}
++static int svpc_uname(void *buf) {
++    if (!buf) return -1;
++    memset(buf, 0, 512);
++    strcpy((char *)buf, "Linux");
++    return 0;
++}
++void* getsym_Libc(const char *name) {
++    if (strcmp(name, "uname") == 0) return (void *)svpc_uname;
++    return NULL;
++}
++// === SVPC-NX LWJGL LZ4 Bridge ===
++static int svpc_lz4_compressBound(void *env, void *cls, int inputSize) {
++    (void)env; (void)cls;
++    return LZ4_compressBound(inputSize);
++}
++static int svpc_lz4_compress_default(void *env, void *cls, const char *src, char *dst, int srcSize, int dstCapacity) {
++    (void)env; (void)cls;
++    return LZ4_compress_default(src, dst, srcSize, dstCapacity);
++}
++static int svpc_lz4_decompress_safe(void *env, void *cls, const char *src, char *dst, int compressedSize, int dstCapacity) {
++    (void)env; (void)cls;
++    return LZ4_decompress_safe(src, dst, compressedSize, dstCapacity);
++}
++void* getsym_LwjglLz4(const char *name) {
++    if (strcmp(name, "Java_org_lwjgl_util_lz4_LZ4_LZ4_1compressBound") == 0) return (void *)svpc_lz4_compressBound;
++    if (strcmp(name, "Java_org_lwjgl_util_lz4_LZ4_nLZ4_1compress_1default") == 0) return (void *)svpc_lz4_compress_default;
++    if (strcmp(name, "Java_org_lwjgl_util_lz4_LZ4_nLZ4_1decompress_1safe") == 0) return (void *)svpc_lz4_decompress_safe;
++    return NULL;
+ }
+\ No newline at end of file

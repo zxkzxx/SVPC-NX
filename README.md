@@ -1,81 +1,151 @@
 # SVPC-NX
 
-Nintendo Switch port of Stardew Valley (PC 1.6.15) with SMAPI (4.5.2) support, running on [mono-nx](https://github.com/exelix11/mono-nx) (.NET 9 Mono runtime).
+Nintendo Switch port of Stardew Valley (PC 1.6.15) with SMAPI (4.5.2) support, running on [mono-nx](https://github.com/exelix11/mono-nx) (.NET 9 Mono runtime, hybrid BCL AOT + ARM64 JIT).
 
-No game files, SMAPI binaries, or prebuilt `.nro` are included in this repository. Because the game assemblies are ahead-of-time compiled into the executable, you must supply your own legally owned copy of Stardew Valley and build `SVPC-NX.nro` yourself.
+No game files or SMAPI binaries are included. You need your own PC copy of Stardew Valley (Steam) with SMAPI installed.
 
 ## Status
 
-This is an early release and is not fully stable yet. Expect bugs, slow initial loading with mods, and occasional frame drops. Back up your saves before using it.
+Tested on a Switch Lite (Mariko) running Atmosphere with Stardew Valley 1.6.15 and SMAPI 4.5.2.
 
-What works:
-- Vanilla Stardew Valley PC 1.6.15 gameplay, saves, audio, and controller input.
-- SMAPI 4.5.2 with Content Patcher packs and non-Harmony C# mods.
+## Features
+
+- SMAPI 4.5.2 with Content Patcher, C#, and Harmony mods.
 - Native ARM64 PNG decoding via `SDL2_image`.
+- `Switch Settings` menu via `SVPC-NX.SwitchHelper`.
 
-What does not work:
-- Mods that require Harmony (`0Harmony`). Runtime IL patching is not available without ARM64 JIT.
-- Heavy per-tick C# mods can cause noticeable stutters under the Mono interpreter. Overclocking CPU/RAM with `sys-clk` helps with load times and mod-heavy saves.
+## Known Issues
 
-## Building
-
-You will need:
-- A PC copy of Stardew Valley 1.6.15 (Steam) and SMAPI 4.5.2
-- `.NET 9.0 SDK`
-- `devkitPro` (`devkitA64`, `libnx`, `switch-sdl2`, `switch-sdl2_image`, `switch-mesa`, `switch-openal-soft`, `switch-lz4`, `switch-tools`)
-- Linux x64 or WSL (for `mono-aot-cross`)
-
-1. Build `SmapiBridge`, `SdvLauncher`, `SdvXmlGen`, and `SvpcPatcher`:
-   ```bash
-   dotnet build tools/SmapiBridge/SmapiBridge.csproj -c Release -p:GamePath="<stardew-valley-dir>"
-   dotnet build tools/SdvLauncher/SdvLauncher.csproj -c Release
-   dotnet build tools/SdvXmlGen/SdvXmlGen.csproj -c Release
-   dotnet build tools/SvpcPatcher/SvpcPatcher.csproj -c Release
-   ```
-
-2. Run `SvpcPatcher` to copy and patch the game and SMAPI files from your Steam folder (add `--copy-content` to also copy `Content/`):
-   ```bash
-   dotnet tools/SvpcPatcher/bin/Release/net9.0/SvpcPatcher.dll "<stardew-valley-dir>" "<output-dir>" --bridge tools/SmapiBridge/bin/Release/net9.0/SVPC-NX.SmapiBridge.dll --launcher tools/SdvLauncher/bin/Release/net9.0/SVPC-NX.Launcher.dll
-   ```
-
-3. Generate and build `SVPC-NX.XmlSerializers.dll`:
-   ```bash
-   dotnet tools/SdvXmlGen/bin/Release/net9.0/SdvXmlGen.dll "<output-dir>/switch/SVPC-NX" tools/SdvXmlLib/GeneratedSerializers.cs
-   dotnet build tools/SdvXmlLib/SdvXmlLib.csproj -c Release -p:GameDir="<output-dir>/switch/SVPC-NX" -o "<output-dir>/switch/SVPC-NX"
-   ```
-
-4. Build `mono-nx` for `libnx-arm64`, then AOT-compile the 7 core assemblies into `.o` files (leave `StardewModdingAPI.dll` un-AOT):
-   ```bash
-   ./scripts/build_aot.sh "<path-to-mono-aot-cross>" "<mono-nx-bcl-dir>" "<output-dir>/switch/SVPC-NX" "<aot-obj-dir>"
-   ```
-
-5. Copy `native/interpreter/` into your `mono-nx/native/interpreter/` directory and build `SVPC-NX.nro`:
-   ```bash
-   make TARGET=SVPC-NX APP_TITLE="SVPC-NX" APP_AUTHOR="zxkzxx" APP_VERSION="0.2.0" ICON=svpc_icon.jpg
-   ```
+- Docked mode is untested. `Force 720p When Docked` sets the window to 1280x720, though the game can still see 1920x1080 as the display size.
+- Heavy modpacks can cause slow loading, frame drops, or hit the 64 MB JIT limit.
 
 ## Installation
 
-Copy `Content/` from your Steam Stardew Valley folder into `sdmc:/switch/SVPC-NX/Content/` (if you did not use `--copy-content`), then place `SVPC-NX.nro`, `mono/config.ini`, and the patched files on your SD card:
+You will need Stardew Valley 1.6.15 (Steam) with SMAPI 4.5.2 installed (SMAPI is required).
+
+1. Download the latest release zip from [Releases](https://github.com/zxkzxx/SVPC-NX/releases) and extract it to `sdmc:/`.
+2. Copy `Content/`, `smapi-internal/`, and these 17 files from your PC Stardew Valley folder into `sdmc:/switch/SVPC-NX/` (do not copy the rest of the folder):
+   ```text
+   BmFont.dll
+   CPExtBmFont.dll
+   GalaxyCSharp.dll
+   Lidgren.Network.dll
+   MonoGame.Framework.dll
+   SkiaSharp.dll
+   Stardew Valley.deps.json
+   Stardew Valley.dll
+   StardewModdingAPI.deps.json
+   StardewModdingAPI.dll
+   StardewValley.GameData.dll
+   Steamworks.NET.dll
+   System.Data.HashFunction.Core.dll
+   System.Data.HashFunction.Interfaces.dll
+   System.Data.HashFunction.xxHash.dll
+   TextCopy.dll
+   xTile.dll
+   ```
+3. Place your mods inside `sdmc:/switch/SVPC-NX/Mods/` alongside `SVPC-NX.SwitchHelper/`.
 
 ```text
 sdmc:/
 |-- mono/
-|   `-- config.ini
+|   |-- config.ini
+|   |-- etc/
+|   |   `-- icudt77l.dat
+|   `-- framework_net9.0/
 `-- switch/
     `-- SVPC-NX/
         |-- SVPC-NX.nro
         |-- SVPC-NX.Launcher.dll
         |-- SVPC-NX.SmapiBridge.dll
-        |-- SVPC-NX.XmlSerializers.dll
         |-- Stardew Valley.dll
         |-- StardewModdingAPI.dll
+        |-- (remaining 15 base files)
         |-- Content/
         |-- Mods/
+        |   `-- SVPC-NX.SwitchHelper/
         `-- smapi-internal/
 ```
 
 Launch `SVPC-NX.nro` from the Homebrew Menu using Title Override (hold `R` while starting any game).
+
+Saves and SMAPI logs are stored under `sdmc:/switch/SVPC-NX/saves/StardewValley/` (`Saves/` and `ErrorLogs/`). For runtime logs, uncomment `file_io_redirect = /mono/log.txt` in `sdmc:/mono/config.ini`.
+
+## Switch Settings
+
+Open `Switch Settings` from the title screen or the in-game Options tab. Settings are saved to `sdmc:/switch/SVPC-NX/Mods/SVPC-NX.SwitchHelper/config.json`.
+
+- `On-Screen Keyboard`: use the Switch system keyboard for text fields.
+- `Auto CPU Boost (Load / Save)`: boost CPU clocks while loading and saving.
+- `Performance & RAM Overlay`: show FPS, RAM, and JIT memory usage.
+- `Force 720p When Docked`: limit docked resolution to 720p instead of 1080p.
+- `Swap A / B Buttons`: swap A and B buttons.
+- `Check for Update`: download and install a newer release from GitHub.
+
+## Updating
+
+From `1.0.0` or later, use `Switch Settings` > `Check for Update` (or extract the new release over `sdmc:/`).
+
+If upgrading from `0.1.0` or `0.2.0`:
+1. Back up `sdmc:/switch/SVPC-NX/saves/` and `sdmc:/switch/SVPC-NX/Mods/`.
+2. Extract `SVPC-NX-1.0.0.zip` to `sdmc:/`, overwriting existing files.
+3. Delete `sdmc:/switch/SVPC-NX/SVPC-NX.XmlSerializers.dll`, `sdmc:/mono/lib_net9.0/`, and (if present) `sdmc:/mono/mono/` and `sdmc:/mono/mono_nx.nro`.
+4. Replace `Stardew Valley.dll`, `StardewModdingAPI.dll`, and `smapi-internal/SMAPI.Toolkit.dll` with fresh copies from your PC folder and delete `sdmc:/switch/SVPC-NX/.svpc_patch_stamp.txt` if present.
+
+## Tested Mods
+
+- Automate by Pathoschild
+- CJB Cheats Menu by CJBok and Pathoschild
+- CJB Item Spawner by CJBok and Pathoschild
+- Content Patcher by Pathoschild
+- Event Repeater by MissCoriel
+- Expanded Preconditions Utility by Cherry
+- Farm Type Manager (FTM) by Esca
+- Fishing Assistant 2 by ChibiKyu
+- Generic Mod Config Menu by kittycatcasey
+- Lookup Anything by Pathoschild
+- NPC Map Locations by Bouhm
+- Part of the Community by Brandon Marquis Markail Green (Space Baby), Nikki864, and MickeyMik (Eela11)
+- SkullCavernElevator by lestoph
+- SpaceCore by kittycatcasey
+- Stardew Valley Expanded by FlashShifter, Esca, and kittycatcasey
+- To-Dew by Jamie Taylor
+- Tractor Mod by Pathoschild
+- UI Info Suite 2 by Annosz
+
+## Building
+
+You will need:
+- Stardew Valley 1.6.15 (Steam) and SMAPI 4.5.2 (for assembly references)
+- `.NET 9.0 SDK`
+- `devkitPro` (`devkitA64`, `libnx`, `switch-sdl2`, `switch-sdl2_image`, `switch-mesa`, `switch-openal-soft`, `switch-lz4`, `switch-curl`, `switch-zlib`, `switch-tools`)
+- [zxkzxx/mono-nx](https://github.com/zxkzxx/mono-nx) (`master`) built for `libnx-arm64` Release (`MONO_NX_ROOT`) and ICU for libnx (`ICU_NX_INSTALL_DIR`)
+- [exelix11/mono-nx](https://github.com/exelix11/mono-nx) at commit `285b277` (for `native/shared`)
+- Linux x64 or WSL (for `mono-aot-cross`)
+
+1. Clone `exelix11/mono-nx` into `third_party/mono-nx` and apply `native/shared/dl_shim.patch`:
+   ```bash
+   git clone https://github.com/exelix11/mono-nx.git third_party/mono-nx
+   git -C third_party/mono-nx checkout 285b277
+   git -C third_party/mono-nx apply ../../native/shared/dl_shim.patch
+   ```
+
+2. AOT-compile the 8 .NET 9 Release BCL assemblies into `aot_bcl_obj/` using underscores in place of dots (`System_*.o`): `System.Collections`, `System.Collections.Concurrent`, `System.Collections.Immutable`, `System.Linq`, `System.Private.CoreLib`, `System.Private.Xml`, `System.Text.Json`, and `System.Text.RegularExpressions`.
+
+3. Build `SvpcLauncher`, `SmapiBridge`, and `SwitchHelper`:
+   ```bash
+   dotnet build tools/SvpcLauncher/SVPC-NX.Launcher.csproj -c Release -p:GamePath="<stardew-valley-dir>"
+   dotnet build tools/SmapiBridge/SmapiBridge.csproj -c Release -p:GamePath="<stardew-valley-dir>"
+   dotnet build tools/SwitchHelper/SVPC-NX.SwitchHelper.csproj -c Release -p:GamePath="<stardew-valley-dir>"
+   ```
+
+4. Export `DEVKITPRO`, `MONO_NX_ROOT`, and `ICU_NX_INSTALL_DIR` (and `AOT_DIR` if not using `aot_bcl_obj/`), then build `SVPC-NX.nro`:
+   ```bash
+   cd native/interpreter
+   make
+   ```
+
+Copy `SVPC-NX.nro`, `SVPC-NX.Launcher.dll`, `SVPC-NX.SmapiBridge.dll`, `SVPC-NX.SwitchHelper.dll` (with `tools/SwitchHelper/manifest.json`), `mono/config.ini`, `icudt77l.dat`, and the Release .NET 9 BCL DLLs into the SD card layout above.
 
 ## Credits & License
 

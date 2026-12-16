@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace SvpcNxLauncher
@@ -16,9 +15,20 @@ namespace SvpcNxLauncher
         public override void Fail(string message, string detailMessage) { }
     }
 
+    internal static class NativeBridge
+    {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+        internal static extern void ShowError(string title, string message);
+
+        internal static void TryShowError(string title, string message)
+        {
+            try { ShowError(title, message); } catch { }
+        }
+    }
+
     internal static class Program
     {
-        private const string BaseDir = "/switch/SVPC-NX";
+        internal const string BaseDir = "/switch/SVPC-NX";
         private const string LogPath = "/switch/SVPC-NX/boot.log";
         private const string SmapiLogPath = "/switch/SVPC-NX/smapi_console.log";
 
@@ -59,10 +69,10 @@ namespace SvpcNxLauncher
 
         public static void Main(string[] args)
         {
-            try { File.WriteAllText(LogPath, "=== SVPC-NX 0.1.0 Boot Log ===\n"); } catch { }
+            try { File.WriteAllText(LogPath, "=== SVPC-NX 1.0.0 Boot Log ===\n"); } catch { }
             bool noOpOk = InstallNoOpDebugProvider();
             try { Trace.Listeners.Clear(); Trace.Listeners.Add(new QuietTraceListener()); } catch { }
-            Log($"Launcher started. NoOpDebugProvider={noOpOk}");
+            Log($"Launcher 1.0.0 started. NoOpDebugProvider={noOpOk}");
 
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log("UNHANDLED: " + e.ExceptionObject);
             TaskScheduler.UnobservedTaskException += (s, e) => { Log("UNOBSERVED: " + e.Exception); e.SetObserved(); };
@@ -93,35 +103,43 @@ namespace SvpcNxLauncher
                 Directory.CreateDirectory(Path.Combine(BaseDir, "Mods"));
                 Directory.SetCurrentDirectory(BaseDir);
 
+                string sdvPath   = Path.Combine(BaseDir, "Stardew Valley.dll");
                 string smapiPath = Path.Combine(BaseDir, "StardewModdingAPI.dll");
-                if (File.Exists(smapiPath))
-                {
-                    try
-                    {
-                        var swLog = new StreamWriter(SmapiLogPath, false) { AutoFlush = false };
-                        Console.SetOut(swLog);
-                        Console.SetError(swLog);
-                        Console.SetIn(new StringReader(""));
-                    }
-                    catch { }
+                string intDir    = Path.Combine(BaseDir, "smapi-internal");
+                string tkPath    = Path.Combine(intDir, "SMAPI.Toolkit.dll");
 
-                    Log("Launching SMAPI 4.5.2 (StardewModdingAPI.dll)...");
-                    Assembly smapiAsm = Assembly.LoadFrom(smapiPath);
-                    Type progType = smapiAsm.GetType("StardewModdingAPI.Program", throwOnError: true);
-                    MethodInfo mainMethod = progType.GetMethod("Main", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                    string[] smapiArgs = new[] { "--mods-path", Path.Combine(BaseDir, "Mods") };
-                    mainMethod.Invoke(null, new object[] { smapiArgs });
-                    Log("SMAPI Main returned cleanly.");
-                }
-                else
+                if (!File.Exists(sdvPath))
                 {
-                    Log("SMAPI not found, launching vanilla Stardew Valley.dll...");
-                    Assembly asm = Assembly.LoadFrom(Path.Combine(BaseDir, "Stardew Valley.dll"));
-                    Type progType = asm.GetType("StardewValley.Program", throwOnError: true);
-                    MethodInfo mainMethod = progType.GetMethod("Main", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                    mainMethod.Invoke(null, new object[] { args ?? Array.Empty<string>() });
-                    Log("Vanilla Main returned cleanly.");
+                    Log("[ERROR] Missing Stardew Valley.dll in /switch/SVPC-NX/. Copy your PC Stardew Valley files first.");
+                    NativeBridge.TryShowError("Stardew Valley PC files not found", "Copy your PC Stardew Valley files (with SMAPI installed) into sdmc:/switch/SVPC-NX/ and try again.");
+                    return;
                 }
+                if (!File.Exists(smapiPath) || !File.Exists(tkPath))
+                {
+                    Log("[ERROR] SMAPI not found in /switch/SVPC-NX/ (StardewModdingAPI.dll + smapi-internal/ required). Vanilla-only launch is disabled.");
+                    NativeBridge.TryShowError("SMAPI is required", "StardewModdingAPI.dll and smapi-internal/ were not found in sdmc:/switch/SVPC-NX/. Install SMAPI on PC first, then copy the folder to your SD card.");
+                    return;
+                }
+
+                // Auto-patch unmodified PC Stardew Valley + SMAPI on first boot (no PC patcher needed!)
+                SvpcAutoPatcher.EnsurePatched(BaseDir);
+
+                try
+                {
+                    var swLog = new StreamWriter(SmapiLogPath, false) { AutoFlush = false };
+                    Console.SetOut(swLog);
+                    Console.SetError(swLog);
+                    Console.SetIn(new StringReader(""));
+                }
+                catch { }
+
+                Log("Launching SMAPI (StardewModdingAPI.dll)...");
+                Assembly smapiAsm = Assembly.LoadFrom(smapiPath);
+                Type progType = smapiAsm.GetType("StardewModdingAPI.Program", throwOnError: true);
+                MethodInfo mainMethod = progType.GetMethod("Main", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                string[] smapiArgs = new[] { "--mods-path", Path.Combine(BaseDir, "Mods") };
+                mainMethod.Invoke(null, new object[] { smapiArgs });
+                Log("SMAPI Main returned cleanly.");
             }
             catch (Exception ex)
             {

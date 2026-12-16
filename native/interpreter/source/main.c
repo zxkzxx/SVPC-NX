@@ -1,13 +1,24 @@
-﻿#include <stdlib.h>
+#include <stdlib.h>
 #include "core.h"
 #include <stdio.h>
 #include <string.h>
+#include "svpc_harmony.h"
+#include "svpc_nx_bridge.h"
 
-#define STATIC_MONO_SYM(x) do { extern void* x; mono_aot_register_module(x); } while(0)
+    /* HYBRID BCL AOT EXTERNS */
+extern void *mono_aot_module_System_Collections_info;
+extern void *mono_aot_module_System_Collections_Concurrent_info;
+extern void *mono_aot_module_System_Collections_Immutable_info;
+extern void *mono_aot_module_System_Linq_info;
+extern void *mono_aot_module_System_Private_CoreLib_info;
+extern void *mono_aot_module_System_Private_Xml_info;
+extern void *mono_aot_module_System_Text_Json_info;
+extern void *mono_aot_module_System_Text_RegularExpressions_info;
+/* END HYBRID BCL AOT EXTERNS */
 
 static void svpc_probe(const char *msg, bool reset)
 {
-    FILE *f = fopen("sdmc:/mono/aot_probe.txt", reset ? "w" : "a");
+    FILE *f = NULL; (void)msg; (void)reset;
     if (f) { fprintf(f, "%s\n", msg); fflush(f); fclose(f); }
 }
 
@@ -15,7 +26,7 @@ static void svpc_mono_log(const char *log_domain, const char *log_level, const c
 {
     if (fatal || (log_level && (strcmp(log_level, "error") == 0 || strcmp(log_level, "critical") == 0 || strcmp(log_level, "warning") == 0)))
     {
-        FILE *f = fopen("sdmc:/mono/aot_probe.txt", "a");
+        FILE *f = NULL;
         if (f) {
             fprintf(f, "[MONO-%s] %s: %s (fatal=%d)\n", log_level ? log_level : "?", log_domain ? log_domain : "", message ? message : "", (int)fatal);
             fflush(f);
@@ -25,29 +36,10 @@ static void svpc_mono_log(const char *log_domain, const char *log_level, const c
     if (fatal) fatal_error(message);
 }
 
-/* SVPC-NX: Fix mono-nx bug in MONO_AOT_MODE_INTERP where mono_aot_only=1 allocates
- * switch jump tables on regular RW heap (mono_mem_manager_alloc) yet mini-runtime.c:1528
- * still calls mono_codeman_enable/disable_write_ex unconditionally. */
-extern void* __real_mono_codeman_enable_write_ex(void* rx, const char* tag);
-extern void* __real_mono_codeman_disable_write_ex(void* rw, const char* tag);
-extern void* nx_jit_find_area(void* addr, int is_write, size_t* out_offset);
 
-void* __wrap_mono_codeman_enable_write_ex(void* rx, const char* tag) {
-    if (!rx) return NULL;
-    size_t off = 0;
-    if (!nx_jit_find_area(rx, 0, &off)) return rx;
-    return __real_mono_codeman_enable_write_ex(rx, tag);
-}
-
-void* __wrap_mono_codeman_disable_write_ex(void* rw, const char* tag) {
-    if (!rw) return NULL;
-    size_t off = 0;
-    if (!nx_jit_find_area(rw, 1, &off)) return rw;
-    return __real_mono_codeman_disable_write_ex(rw, tag);
-}
 int main(int argc, char *argv[])
 {
-    svpc_probe("[P1] SVPC-8DLL-XMLPREGEN main() entered", true);
+    svpc_probe("[P1] SVPC-JIT-P1-0AOT main() entered", true);
 
     if (!application_initialize(CONFIG_INI_PATH))
     {
@@ -59,10 +51,19 @@ int main(int argc, char *argv[])
     MonoDomain *domain = NULL;
 
     svpc_probe("[P3] registering AOT modules...", false);
-    #include "svpc_aot_symbols.h"
+    /* HYBRID BCL AOT REGISTER */
+    mono_aot_register_module(mono_aot_module_System_Collections_info);
+    mono_aot_register_module(mono_aot_module_System_Collections_Concurrent_info);
+    mono_aot_register_module(mono_aot_module_System_Collections_Immutable_info);
+    mono_aot_register_module(mono_aot_module_System_Linq_info);
+    mono_aot_register_module(mono_aot_module_System_Private_CoreLib_info);
+    mono_aot_register_module(mono_aot_module_System_Private_Xml_info);
+    mono_aot_register_module(mono_aot_module_System_Text_Json_info);
+    mono_aot_register_module(mono_aot_module_System_Text_RegularExpressions_info);
+    /* END HYBRID BCL AOT REGISTER */
     svpc_probe("[P4] AOT modules registered", false);
 
-    mono_jit_set_aot_mode(MONO_AOT_MODE_INTERP);
+    mono_jit_set_aot_mode(MONO_AOT_MODE_NORMAL);
     application_configure_mono();
     mono_trace_set_log_handler(svpc_mono_log, NULL);
     mono_trace_set_level_string("warning");
@@ -87,6 +88,9 @@ int main(int argc, char *argv[])
         return 1;
     }
     svpc_probe("[P6] mono_jit_init OK", false);
+    svpc_harmony_init();
+    svpc_nx_bridge_set_nro_path(argc > 0 ? argv[0] : NULL);
+    svpc_nx_bridge_init();
 
     char *launch_dll = io_strdup(argc > 1 ? argv[1] : g_config.default_assembly);
     if (!launch_dll)
@@ -113,6 +117,7 @@ int main(int argc, char *argv[])
 
     mono_jit_cleanup(domain);
     free(launch_dll);
+    svpc_nx_bridge_shutdown();
     application_terminate();
     return 0;
 }

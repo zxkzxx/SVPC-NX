@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.0
+
+- Switched from full game AOT to a hybrid runtime (8 AOT-compiled .NET 9 Release BCL assemblies + 64 MB ARM64 JIT pool built against `zxkzxx/mono-nx`).
+- Added Harmony (`0Harmony`) mod support with fallback handling for unsupported hooks.
+- Added on-device patching in `SVPC-NX.Launcher` on first launch, plus a Switch error dialog when required files are missing.
+- SMAPI (`StardewModdingAPI.dll` and `smapi-internal/`) is now required; vanilla-only launch is disabled.
+- Added `SVPC-NX.SwitchHelper` with the `Switch Settings` menu, on-screen keyboard, auto CPU boost during load/save, performance and RAM overlay, A/B button swap, `Force 720p When Docked`, `Exit to HOME`, and in-app updater.
+- Updated `mono/config.ini` to use `/mono/framework_net9.0` and enable `force_full_application = true`.
+- Removed the old PC patcher and full-AOT tools (`SvpcPatcher`, `SdvXmlGen`, `SdvXmlLib`, `SdvLauncher`, `scripts/build_aot.sh`).
+
+Known issues:
+- Docked mode is untested. `Force 720p When Docked` sets the window to 1280x720, though the game can still see 1920x1080 as the display size.
+- Heavy modpacks can cause slow loading, frame drops, or hit the 64 MB JIT limit.
+
 ## 0.2.0
 
 - Added portable `SdvXmlGen` and `SdvXmlLib` to generate `SVPC-NX.XmlSerializers.dll` locally from user game files.
