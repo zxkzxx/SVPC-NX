@@ -14,8 +14,8 @@ No game files or SMAPI binaries are included. You need your own PC copy of Stard
 
 Tested on a Switch Lite (Mariko) at stock clocks (docked mode is untested).
 
-- General gameplay: averages around 40 FPS (fluctuates depending on the area and active mods).
-- Cluttered farm (lots of debris and objects on screen): around 30 to 35 FPS (fluctuates).
+- General gameplay: ~40 FPS.
+- Cluttered farm (lots of debris and objects on screen): ~30 to 35 FPS.
 
 **Known issues**
 
