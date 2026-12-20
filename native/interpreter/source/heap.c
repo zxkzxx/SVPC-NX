@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <unistd.h>
 #include <switch.h>
 #include <io_util.h>
 
@@ -49,7 +50,7 @@ void __libnx_initheap(void)
 
 	// Give libnx half the heap and mono the other half, Align the mono side to 4MB because we know that's the biggest granularity it needs.
     // TODO: Consider a better split for this. In practice it's compilcated because mono might allocate internal data structures via malloc, any mesa/opengl allocations are also handled by libnx.
-	size_t newlib_size = (size * 60) / 100;
+	size_t newlib_size = (size * 66) / 100;
 	mono_heap_start = (((intptr_t)addr + newlib_size) + (0x400000 - 1)) & ~(0x400000 - 1);
 	mono_heap_end   = (intptr_t)addr + size;
 
@@ -70,4 +71,11 @@ void svpc_heap_get_sizes(size_t *libnx_out, size_t *mono_out)
 {
     if (libnx_out) *libnx_out = (libnx_heap_end > libnx_heap_start) ? (size_t)(libnx_heap_end - libnx_heap_start) : 0;
     if (mono_out)  *mono_out  = (mono_heap_end  > mono_heap_start)  ? (size_t)(mono_heap_end  - mono_heap_start)  : 0;
+}
+size_t svpc_heap_get_used_bytes(void)
+{
+    if (libnx_heap_start == 0) return 0;
+    void *brk = sbrk(0);
+    if (brk == (void *)-1 || (intptr_t)brk <= libnx_heap_start) return 0;
+    return (size_t)((intptr_t)brk - libnx_heap_start);
 }

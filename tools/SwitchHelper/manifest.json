@@ -1,7 +1,7 @@
 {
   "Name": "SVPC-NX Switch Settings",
   "Author": "zxkzxx",
-  "Version": "1.0.0",
+  "Version": "1.0.1",
   "Description": "Native Nintendo Switch settings menu, on-screen keyboard, auto CPU boost, and memory overlay for SVPC-NX.",
   "UniqueID": "zxkzxx.SvpcNxSwitchHelper",
   "EntryDll": "SVPC-NX.SwitchHelper.dll",

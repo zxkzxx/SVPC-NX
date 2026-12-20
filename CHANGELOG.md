@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+
+- Fixed Day 2+ save overwrite failing with `IO_FileExists_Name` (`EEXIST`) on libnx `fsdev` (#2).
+- Fixed deleting saves from the in-game Load menu on Switch.
+- Adjusted heap split to 66% Native / 34% Managed and switched native memory tracking to O(1) to prevent Native OOM on heavy modpacks.
+- Fixed recurring 217 ms stutter when Performance Overlay is enabled by replacing `GC.GetTotalMemory(false)` with O(1) `GC.GetGCMemoryInfo().HeapSizeBytes`.
+
 ## 1.0.0
 
 - Switched from full game AOT to a hybrid runtime (8 AOT-compiled .NET 9 Release BCL assemblies + 64 MB ARM64 JIT pool built against `zxkzxx/mono-nx`).

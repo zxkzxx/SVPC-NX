@@ -88,7 +88,7 @@ From `1.0.0` or later, use `Switch Settings` > `Check for Update` (or extract th
 
 If upgrading from `0.1.0` or `0.2.0`:
 1. Back up `sdmc:/switch/SVPC-NX/saves/` and `sdmc:/switch/SVPC-NX/Mods/`.
-2. Extract `SVPC-NX-1.0.0.zip` to `sdmc:/`, overwriting existing files.
+2. Extract `SVPC-NX-1.0.1.zip` to `sdmc:/`, overwriting existing files.
 3. Delete `sdmc:/switch/SVPC-NX/SVPC-NX.XmlSerializers.dll`, `sdmc:/mono/lib_net9.0/`, and (if present) `sdmc:/mono/mono/` and `sdmc:/mono/mono_nx.nro`.
 4. Replace `Stardew Valley.dll`, `StardewModdingAPI.dll`, and `smapi-internal/SMAPI.Toolkit.dll` with fresh copies from your PC folder and delete `sdmc:/switch/SVPC-NX/.svpc_patch_stamp.txt` if present.
 

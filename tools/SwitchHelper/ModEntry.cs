@@ -14,7 +14,7 @@ namespace SvpcSwitchHelper
     public sealed class ModEntry : Mod
     {
         internal const int SvpcTitleBtnId = 81190;
-        internal const string CurrentVersion = "1.0.0";
+        internal const string CurrentVersion = "1.0.1";
 
         private static readonly FieldInfo TextEntryTargetField =
             typeof(TextEntryMenu).GetField("_target", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
@@ -58,6 +58,74 @@ namespace SvpcSwitchHelper
             helper.Events.Display.Rendered += OnRendered;
             helper.Events.Input.ButtonPressed += OnButtonPressed;
             helper.Events.GameLoop.ReturnedToTitle += OnReturnedToTitle;
+            ApplySwitchDeleteSavePatch();
+        }
+
+        private void ApplySwitchDeleteSavePatch()
+        {
+            try
+            {
+                var harmony = new HarmonyLib.Harmony("SVPC-NX.SwitchHelper");
+                var target = typeof(StardewValley.Menus.LoadGameMenu).GetMethod(
+                    "deleteFile",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public,
+                    null,
+                    new[] { typeof(int) },
+                    null);
+                var prefix = typeof(ModEntry).GetMethod(
+                    nameof(LoadGameMenu_DeleteFile_Prefix),
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                if (target != null && prefix != null)
+                {
+                    harmony.Patch(target, prefix: new HarmonyLib.HarmonyMethod(prefix));
+                    this.Monitor.Log("[SwitchFS] Patched LoadGameMenu.deleteFile (libnx safe recursive delete).", LogLevel.Info);
+                }
+            }
+            catch (Exception ex)
+            {
+                this.Monitor.Log($"[SwitchFS] Failed patching LoadGameMenu.deleteFile: {ex}", LogLevel.Warn);
+            }
+        }
+
+        private static bool LoadGameMenu_DeleteFile_Prefix(StardewValley.Menus.LoadGameMenu __instance, int which)
+        {
+            try
+            {
+                var slots = __instance.MenuSlots;
+                if (slots == null || which < 0 || which >= slots.Count)
+                    return false;
+                if (slots[which] is not StardewValley.Menus.LoadGameMenu.SaveFileSlot slot)
+                    return false;
+                string slotName = slot.Farmer?.slotName;
+                if (string.IsNullOrEmpty(slotName))
+                    return false;
+                string saveDir = System.IO.Path.Combine(StardewValley.Program.GetSavesFolder(), slotName);
+                SafeDeleteDirectory(saveDir);
+                for (int i = 0; i < 50 && System.IO.Directory.Exists(saveDir); i++)
+                    System.Threading.Thread.Sleep(100);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                System.Console.WriteLine("[SwitchFS] SafeDeleteDirectory error: " + ex);
+                return true;
+            }
+        }
+
+        private static void SafeDeleteDirectory(string dir)
+        {
+            if (!System.IO.Directory.Exists(dir))
+                return;
+            string[] subdirs = System.IO.Directory.GetDirectories(dir);
+            foreach (string sub in subdirs)
+                SafeDeleteDirectory(sub);
+            string[] files = System.IO.Directory.GetFiles(dir);
+            foreach (string f in files)
+            {
+                try { System.IO.File.SetAttributes(f, System.IO.FileAttributes.Normal); } catch { }
+                System.IO.File.Delete(f);
+            }
+            System.IO.Directory.Delete(dir, false);
         }
 
         private void OnAssetRequested(object sender, AssetRequestedEventArgs e)
@@ -463,7 +531,7 @@ namespace SvpcSwitchHelper
                 {
                     _overlayRefreshTicks = 30;
                     var m = NativeBridge.TryGetMemStats();
-                    long monoUsed = GC.GetTotalMemory(false) / (1024 * 1024);
+                    long monoUsed = GC.GetGCMemoryInfo().HeapSizeBytes / (1024 * 1024);
                     long monoTot = m.monoTot / (1024 * 1024);
                     long natUsed = m.natUsed / (1024 * 1024);
                     long natTot = m.natTot / (1024 * 1024);

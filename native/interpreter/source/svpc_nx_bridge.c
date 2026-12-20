@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <malloc.h>
 #include <pthread.h>
 #include <switch.h>
@@ -265,8 +268,8 @@ static int64_t icall_get_native_total(void)
 
 static int64_t icall_get_native_used(void)
 {
-    struct mallinfo mi = mallinfo();
-    return (int64_t)(uint32_t)mi.uordblks;
+    extern size_t svpc_heap_get_used_bytes(void);
+    return (int64_t)svpc_heap_get_used_bytes();
 }
 
 static int64_t icall_get_mono_total(void)
@@ -520,4 +523,23 @@ void svpc_nx_bridge_shutdown(void)
         curl_global_cleanup();
         g_curl_inited = 0;
     }
+}
+
+extern int __real_rename(const char *oldpath, const char *newpath);
+
+int __wrap_rename(const char *oldpath, const char *newpath)
+{
+    int rc = __real_rename(oldpath, newpath);
+    if (rc != 0 && errno == EEXIST && oldpath && newpath && strcmp(oldpath, newpath) != 0)
+    {
+        struct stat st;
+        if (stat(newpath, &st) == 0 && !S_ISDIR(st.st_mode))
+        {
+            if (unlink(newpath) == 0)
+            {
+                rc = __real_rename(oldpath, newpath);
+            }
+        }
+    }
+    return rc;
 }
