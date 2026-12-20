@@ -6,18 +6,32 @@ No game files or SMAPI binaries are included. You need your own PC copy of Stard
 
 ## Status
 
-Tested on a Switch Lite (Mariko) running Atmosphere with Stardew Valley 1.6.15 and SMAPI 4.5.2.
+**Tested mods**
 
+18 mods have been tested across Content Patcher, C#, and Harmony mods, including Stardew Valley Expanded, Automate, Tractor Mod, and UI Info Suite 2. See [TESTED_MODS.md](TESTED_MODS.md) for the full list.
+
+**Performance**
+
+Tested on a Switch Lite (Mariko) at stock clocks (docked mode is untested).
+
+- General gameplay: averages around 40 FPS (fluctuates depending on the area and active mods).
+- Cluttered farm (lots of debris and objects on screen): around 30 to 35 FPS (fluctuates).
+
+**Known issues**
+
+- `Force 720p When Docked` sets the window to 1280x720, though the game can still see 1920x1080 as the display size.
+- Heavy modpacks can cause slow loading or frame drops in busy areas.
+
+**Limitations**
+
+- Switch usable RAM is capped at ~3.1 GB (split 66% Native / 34% Managed). Very large modpacks can still hit Out-of-Memory limits.
+- ARM64 JIT code cache is capped at 64 MB. Modpacks with a large number of C# assemblies can run out of JIT space.
+- Mods that depend on Windows/x64 native DLLs, Steam/Galaxy online multiplayer, or unsupported Harmony IL patterns cannot run (unsupported patches are skipped where possible).
 ## Features
 
 - SMAPI 4.5.2 with Content Patcher, C#, and Harmony mods.
 - Native ARM64 PNG decoding via `SDL2_image`.
 - `Switch Settings` menu via `SVPC-NX.SwitchHelper`.
-
-## Known Issues
-
-- Docked mode is untested. `Force 720p When Docked` sets the window to 1280x720, though the game can still see 1920x1080 as the display size.
-- Heavy modpacks can cause slow loading, frame drops, or hit the 64 MB JIT limit.
 
 ## Installation
 
@@ -91,27 +105,6 @@ If upgrading from `0.1.0` or `0.2.0`:
 2. Extract `SVPC-NX-1.0.1.zip` to `sdmc:/`, overwriting existing files.
 3. Delete `sdmc:/switch/SVPC-NX/SVPC-NX.XmlSerializers.dll`, `sdmc:/mono/lib_net9.0/`, and (if present) `sdmc:/mono/mono/` and `sdmc:/mono/mono_nx.nro`.
 4. Replace `Stardew Valley.dll`, `StardewModdingAPI.dll`, and `smapi-internal/SMAPI.Toolkit.dll` with fresh copies from your PC folder and delete `sdmc:/switch/SVPC-NX/.svpc_patch_stamp.txt` if present.
-
-## Tested Mods
-
-- Automate by Pathoschild
-- CJB Cheats Menu by CJBok and Pathoschild
-- CJB Item Spawner by CJBok and Pathoschild
-- Content Patcher by Pathoschild
-- Event Repeater by MissCoriel
-- Expanded Preconditions Utility by Cherry
-- Farm Type Manager (FTM) by Esca
-- Fishing Assistant 2 by ChibiKyu
-- Generic Mod Config Menu by kittycatcasey
-- Lookup Anything by Pathoschild
-- NPC Map Locations by Bouhm
-- Part of the Community by Brandon Marquis Markail Green (Space Baby), Nikki864, and MickeyMik (Eela11)
-- SkullCavernElevator by lestoph
-- SpaceCore by kittycatcasey
-- Stardew Valley Expanded by FlashShifter, Esca, and kittycatcasey
-- To-Dew by Jamie Taylor
-- Tractor Mod by Pathoschild
-- UI Info Suite 2 by Annosz
 
 ## Building
 
