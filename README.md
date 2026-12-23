@@ -12,7 +12,7 @@ No game files or SMAPI binaries are included. You need your own PC copy of Stard
 
 **Performance**
 
-Tested on a Switch Lite (Mariko) at stock clocks with 17 mods including Stardew Valley Expanded (docked mode is untested).
+Tested on a Switch Lite (Mariko) at stock clocks (docked mode is untested).
 
 - General gameplay: ~50 to 60 FPS.
 - Cluttered farm (lots of debris and objects): ~40 to 50 FPS.
