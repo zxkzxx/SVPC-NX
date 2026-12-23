@@ -2,11 +2,11 @@
 
 ## 1.0.2
 
-- Fixed saving freezes and out-of-memory crashes after multiple days or mine runs (#3).
-- Fixed memory leak, stutter, and audio dropouts in mod configuration menus.
-- Fixed SpaceCore compatibility and on-device auto-patching for Steam PC mod libraries.
-- Kept the performance overlay always on top of in-game menus.
-- Adjusted heap split to 62% Native / 38% Managed.
+- Fixed saving freezes and out-of-memory crashes after multiple days or mine runs (#3)
+- Fixed memory leak in mod configuration menus
+- Fixed SpaceCore compatibility and on-device auto-patching for Steam PC mod libraries
+- Kept the performance overlay always on top of in-game menus
+- Adjusted heap split to 62% Native / 38% Managed
 ## 1.0.1
 
 - Fixed Day 2+ save overwrite failing with `IO_FileExists_Name` (`EEXIST`) on libnx `fsdev` (#2).

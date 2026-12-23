@@ -12,10 +12,14 @@ No game files or SMAPI binaries are included. You need your own PC copy of Stard
 
 **Performance**
 
-Tested on a Switch Lite (Mariko) at stock clocks (docked mode is untested).
+Tested on a Switch Lite (Mariko) at stock clocks with 17 mods including Stardew Valley Expanded (docked mode is untested).
 
-- General gameplay: ~40 FPS.
-- Cluttered farm (lots of debris and objects on screen): ~30 to 35 FPS.
+- General gameplay: ~50 to 60 FPS.
+- Cluttered farm (lots of debris and objects): ~40 to 50 FPS.
+- Boot: ~1 minute.
+- Load save: ~2 minutes.
+- Create save: ~2 to 3 minutes.
+- End-of-day save: ~2 to 2.5 minutes.
 
 **Known issues**
 
@@ -24,7 +28,7 @@ Tested on a Switch Lite (Mariko) at stock clocks (docked mode is untested).
 
 **Limitations**
 
-- Switch usable RAM is capped at ~3.1 GB (split 66% Native / 34% Managed). Very large modpacks can still hit Out-of-Memory limits.
+- Switch usable RAM is capped at ~3.1 GB (split 62% Native / 38% Managed). Very large modpacks can still hit Out-of-Memory limits.
 - ARM64 JIT code cache is capped at 64 MB. Modpacks with a large number of C# assemblies can run out of JIT space.
 - Mods that depend on Windows/x64 native DLLs, Steam/Galaxy online multiplayer, or unsupported Harmony IL patterns cannot run (unsupported patches are skipped where possible).
 ## Features
