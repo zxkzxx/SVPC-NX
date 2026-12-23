@@ -1,0 +1,20 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Stardew Valley",
+  "wikidata": "Q23013817",
+  "system": "PC (Windows)",
+  "type": "port",
+  "status": "released",
+  "targets": ["Switch"],
+  "approach": "Hybrid BCL AOT and ARM64 JIT Mono runtime on Nintendo Switch with SMAPI mod support",
+  "original": {
+    "revision": "1.6.15.24356"
+  },
+  "maintainers": [
+    {
+      "name": "zxkzxx",
+      "link": "https://github.com/zxkzxx"
+    }
+  ],
+  "notes": "Runs the PC Steam version of Stardew Valley with SMAPI on Nintendo Switch."
+}
