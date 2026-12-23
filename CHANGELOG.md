@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2a
+
+- Fixed startup crash (DllNotFoundException: /usr/lib/libSystem.dylib) introduced in 1.0.2 (#5)
+
 ## 1.0.2
 
 - Fixed saving freezes and out-of-memory crashes after multiple days or mine runs (#3)
