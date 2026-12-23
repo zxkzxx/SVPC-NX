@@ -50,7 +50,7 @@ void __libnx_initheap(void)
 
 	// Give libnx half the heap and mono the other half, Align the mono side to 4MB because we know that's the biggest granularity it needs.
     // TODO: Consider a better split for this. In practice it's compilcated because mono might allocate internal data structures via malloc, any mesa/opengl allocations are also handled by libnx.
-	size_t newlib_size = (size * 66) / 100;
+	size_t newlib_size = (size * 62) / 100;
 	mono_heap_start = (((intptr_t)addr + newlib_size) + (0x400000 - 1)) & ~(0x400000 - 1);
 	mono_heap_end   = (intptr_t)addr + size;
 

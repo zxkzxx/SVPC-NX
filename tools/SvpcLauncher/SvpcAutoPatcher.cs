@@ -9,7 +9,7 @@ namespace SvpcNxLauncher
 {
     internal static class SvpcAutoPatcher
     {
-        private const string PatchVersion = "SVPC-AUTOPATCH-1.0.0";
+        private const string PatchVersion = "SVPC-AUTOPATCH-1.0.2";
 
         public static void EnsurePatched(string baseDir)
         {
@@ -29,6 +29,9 @@ namespace SvpcNxLauncher
                 Program.Log("[AutoPatch] Created smapi-internal/config.user.json");
             }
 
+            EnsureRuntimeMetadataPatched(baseDir);
+            EnsureHarmonyPatchAllGuarded(baseDir);
+            EnsureSaveGameDirectStream(baseDir);
             string currentSig = ComputeSignature(sdvPath, smapiPath, tkPath);
             if (File.Exists(stampPath))
             {
@@ -68,6 +71,793 @@ namespace SvpcNxLauncher
             Program.Log("[AutoPatch] Complete & stamped.");
         }
 
+        private static void EnsureRuntimeMetadataPatched(string baseDir)
+        {
+            const string srmVersion = "SRM-NOMMAP-5";
+            try
+            {
+                string fwDir = ResolveFrameworkDir();
+                var targets = new List<string>();
+                string fwSrm = Path.Combine(fwDir, "System.Reflection.Metadata.dll");
+                if (File.Exists(fwSrm)) targets.Add(fwSrm);
+
+                string libSrm = "/mono/lib_net9.0/System.Reflection.Metadata.dll";
+                if (File.Exists(libSrm) && !targets.Contains(libSrm)) targets.Add(libSrm);
+
+                string rootSrm = Path.Combine(baseDir, "System.Reflection.Metadata.dll");
+                if (File.Exists(rootSrm) && !targets.Contains(rootSrm)) targets.Add(rootSrm);
+
+                string intDir = Path.Combine(baseDir, "smapi-internal");
+                string intSrm = Path.Combine(intDir, "System.Reflection.Metadata.dll");
+                if (File.Exists(intSrm)) targets.Add(intSrm);
+
+                string modsDir = Path.Combine(baseDir, "Mods");
+                if (Directory.Exists(modsDir))
+                {
+                    try
+                    {
+                        foreach (var f in Directory.EnumerateFiles(modsDir, "System.Reflection.Metadata.dll", SearchOption.AllDirectories))
+                            targets.Add(f);
+                    }
+                    catch { }
+                }
+
+                if (targets.Count == 0)
+                {
+                    Program.Log("[AutoPatch] No System.Reflection.Metadata.dll found, skipping.");
+                    return;
+                }
+
+                string ComputeSrmSig()
+                {
+                    var parts = new List<string> { srmVersion };
+                    foreach (var p in targets)
+                    {
+                        var fi = new FileInfo(p);
+                        parts.Add($"{p}:{fi.Length}:{fi.LastWriteTimeUtc.Ticks}");
+                    }
+                    return string.Join("|", parts);
+                }
+
+                string srmStampPath = Path.Combine(baseDir, ".svpc_srm_stamp.txt");
+                string curSig = ComputeSrmSig();
+                if (File.Exists(srmStampPath))
+                {
+                    try
+                    {
+                        if (File.ReadAllText(srmStampPath).Trim() == curSig)
+                            return;
+                    }
+                    catch { }
+                }
+
+                foreach (var srmPath in targets)
+                {
+                    bool patched = false;
+                    string tmp = srmPath + ".svpc_tmp";
+                    if (File.Exists(tmp)) File.Delete(tmp);
+
+                    byte[] raw = File.ReadAllBytes(srmPath);
+                    using (var ms = new MemoryStream(raw))
+                    using (var resolver = new DefaultAssemblyResolver())
+                    {
+                        resolver.AddSearchDirectory(Path.GetDirectoryName(srmPath));
+                        resolver.AddSearchDirectory(fwDir);
+                        resolver.AddSearchDirectory(intDir);
+                        resolver.AddSearchDirectory(baseDir);
+                        using (var asm = AssemblyDefinition.ReadAssembly(ms, new ReaderParameters { AssemblyResolver = resolver }))
+                        {
+                            var t = asm.MainModule.GetType("System.Reflection.Internal.StreamMemoryBlockProvider");
+                            if (t != null)
+                            {
+                                var ctor = t.Methods.FirstOrDefault(m => m.Name == ".ctor" && m.HasBody);
+                                if (ctor != null)
+                                {
+                                    var ins = ctor.Body.Instructions;
+                                    for (int i = 0; i < ins.Count - 4; i++)
+                                    {
+                                        if (ins[i].OpCode.Code == Code.Ldarg_1
+                                            && ins[i + 1].OpCode.Code == Code.Isinst
+                                            && ins[i + 2].OpCode.Code == Code.Ldnull
+                                            && ins[i + 3].OpCode.Code == Code.Cgt_Un
+                                            && ins[i + 4].OpCode.Code == Code.Stfld
+                                            && ins[i + 4].Operand is FieldReference fr
+                                            && fr.Name == "_useMemoryMap")
+                                        {
+                                            ins[i].OpCode = OpCodes.Ldc_I4_0; ins[i].Operand = null;
+                                            ins[i + 1].OpCode = OpCodes.Nop; ins[i + 1].Operand = null;
+                                            ins[i + 2].OpCode = OpCodes.Nop; ins[i + 2].Operand = null;
+                                            ins[i + 3].OpCode = OpCodes.Nop; ins[i + 3].Operand = null;
+                                            patched = true;
+                                            break;
+                                        }
+                                    }
+                                }
+
+                                var tryMmap = t.Methods.FirstOrDefault(m => m.Name == "TryCreateMemoryMappedFileBlock" && m.HasBody && m.Parameters.Count == 3);
+                                if (tryMmap != null && tryMmap.Body.Instructions.Count > 5)
+                                {
+                                    tryMmap.Body.Instructions.Clear();
+                                    tryMmap.Body.Variables.Clear();
+                                    tryMmap.Body.ExceptionHandlers.Clear();
+                                    var il = tryMmap.Body.GetILProcessor();
+                                    il.Emit(OpCodes.Ldarg_3);
+                                    il.Emit(OpCodes.Ldnull);
+                                    il.Emit(OpCodes.Stind_Ref);
+                                    il.Emit(OpCodes.Ldc_I4_0);
+                                    il.Emit(OpCodes.Ret);
+                                    patched = true;
+                                }
+                            }
+
+                            var mml = asm.MainModule.GetType("System.Reflection.Internal.MemoryMapLightUp");
+                            var isAvail = mml?.Methods.FirstOrDefault(m => m.Name == "get_IsAvailable" && m.HasBody);
+                            if (isAvail != null && isAvail.Body.Instructions.Count > 2)
+                            {
+                                MakeReturnFalse(isAvail);
+                                patched = true;
+                            }
+
+                            if (patched)
+                                asm.MainModule.Attributes |= ModuleAttributes.ILOnly; asm.Write(tmp);
+                        }
+                    }
+
+                    if (patched)
+                    {
+                        SafeReplace(tmp, srmPath);
+                        Program.Log("[AutoPatch] Patched SRM (no-mmap): " + srmPath);
+                    }
+                    else
+                    {
+                        Program.Log("[AutoPatch] SRM already patched: " + srmPath);
+                    }
+                }
+
+                string newSig = ComputeSrmSig();
+                try { File.WriteAllText(srmStampPath, newSig); } catch { }
+            }
+            catch (Exception ex)
+            {
+                Program.Log("[AutoPatch] SRM patch failed: " + ex);
+            }
+        }
+        private static void EnsureSaveGameDirectStream(string baseDir)
+        {
+            const string ssVersion = "SDV-DIRECTSAVE-1";
+            try
+            {
+                string sdvPath = Path.Combine(baseDir, "Stardew Valley.dll");
+                if (!File.Exists(sdvPath)) return;
+
+                string ssStampPath = Path.Combine(baseDir, ".svpc_savestream_stamp.txt");
+                var fi = new FileInfo(sdvPath);
+                string curSig = $"{ssVersion}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+                if (File.Exists(ssStampPath))
+                {
+                    try
+                    {
+                        if (File.ReadAllText(ssStampPath).Trim() == curSig)
+                            return;
+                    }
+                    catch { }
+                }
+
+                bool patched = false;
+                string tmp = sdvPath + ".svpc_ss_tmp";
+                if (File.Exists(tmp)) File.Delete(tmp);
+
+                byte[] raw = File.ReadAllBytes(sdvPath);
+                using (var ms = new MemoryStream(raw))
+                using (var resolver = new DefaultAssemblyResolver())
+                {
+                    resolver.AddSearchDirectory(baseDir);
+                    resolver.AddSearchDirectory(Path.Combine(baseDir, "smapi-internal"));
+                    try
+                    {
+                        string coreLoc = typeof(object).Assembly.Location;
+                        if (!string.IsNullOrEmpty(coreLoc))
+                            resolver.AddSearchDirectory(Path.GetDirectoryName(coreLoc));
+                    }
+                    catch { }
+                    if (Directory.Exists("/mono/framework_net9.0"))
+                        resolver.AddSearchDirectory("/mono/framework_net9.0");
+
+                    var rp = new ReaderParameters
+                    {
+                        AssemblyResolver = resolver,
+                        ReadSymbols = true
+                    };
+                    using (var asm = AssemblyDefinition.ReadAssembly(ms, rp))
+                    {
+                        var sg = asm.MainModule.GetType("StardewValley.SaveGame");
+                        var en = sg?.NestedTypes.FirstOrDefault(nt => nt.Name.Contains("getSaveEnumerator"));
+                        var mn = en?.Methods.FirstOrDefault(m => m.Name == "MoveNext" && m.HasBody);
+                        if (mn != null)
+                        {
+                            var fstreamField = en.Fields.FirstOrDefault(f =>
+                                f.Name.Contains("fstream") && f.FieldType.FullName == "System.IO.Stream");
+
+                            if (fstreamField != null)
+                            {
+                                var ins = mn.Body.Instructions;
+                                int idxCreate = -1;
+                                for (int i = 0; i < ins.Count; i++)
+                                {
+                                    if (ins[i].OpCode.Code == Code.Call
+                                        && ins[i].Operand is MethodReference mr
+                                        && mr.DeclaringType.FullName == "System.Xml.XmlWriter"
+                                        && mr.Name == "Create"
+                                        && i + 6 < ins.Count
+                                        && ins[i + 6].Operand is MethodReference serMr
+                                        && serMr.Name == "Serialize"
+                                        && serMr.FullName.Contains("SaveGame"))
+                                    {
+                                        idxCreate = i;
+                                        break;
+                                    }
+                                }
+
+                                if (idxCreate > 15)
+                                {
+                                    int idxMstream = -1;
+                                    for (int j = idxCreate - 1; j >= idxCreate - 16; j--)
+                                    {
+                                        if (ins[j].OpCode.Code == Code.Ldfld
+                                            && ins[j].Operand is FieldReference fr
+                                            && fr.Name.Contains("mstream1"))
+                                        {
+                                            idxMstream = j;
+                                            break;
+                                        }
+                                    }
+
+                                    int idxClose = -1;
+                                    for (int j = idxCreate + 7; j < Math.Min(ins.Count, idxCreate + 18); j++)
+                                    {
+                                        if (ins[j].OpCode.Code == Code.Callvirt
+                                            && ins[j].Operand is MethodReference cmr
+                                            && cmr.DeclaringType.FullName == "System.IO.Stream"
+                                            && cmr.Name == "Close")
+                                        {
+                                            idxClose = j;
+                                            break;
+                                        }
+                                    }
+
+                                    if (idxMstream >= 0 && idxClose >= 0)
+                                    {
+                                        var flushMi = typeof(Stream).GetMethod("Flush", Type.EmptyTypes);
+                                        var flushRef = asm.MainModule.ImportReference(flushMi);
+                                        ins[idxMstream].Operand = fstreamField;
+                                        ins[idxClose].Operand = flushRef;
+                                        patched = true;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (patched)
+                        {
+                            var wp = new WriterParameters
+                            {
+                                WriteSymbols = asm.MainModule.HasSymbols
+                            };
+                            if (asm.MainModule.HasSymbols)
+                                wp.SymbolWriterProvider = new EmbeddedPortablePdbWriterProvider();
+                            asm.Write(tmp, wp);
+                        }
+                    }
+                }
+
+                if (patched)
+                {
+                    SafeReplace(tmp, sdvPath);
+                    Program.Log("[AutoPatch] Patched SaveGame.getSaveEnumerator -> direct FileStream (0 MemoryStream).");
+
+                    // Refresh main stamp if already present so SMAPI isn't re-patched
+                    string mainStamp = Path.Combine(baseDir, ".svpc_patch_stamp.txt");
+                    if (File.Exists(mainStamp))
+                    {
+                        string smapiPath = Path.Combine(baseDir, "StardewModdingAPI.dll");
+                        string tkPath    = Path.Combine(baseDir, "smapi-internal", "SMAPI.Toolkit.dll");
+                        try { File.WriteAllText(mainStamp, ComputeSignature(sdvPath, smapiPath, tkPath)); } catch { }
+                    }
+                }
+                else
+                {
+                    Program.Log("[AutoPatch] SaveGame direct stream already patched or pattern absent.");
+                }
+
+                fi = new FileInfo(sdvPath);
+                string newSig = $"{ssVersion}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+                try { File.WriteAllText(ssStampPath, newSig); } catch { }
+            }
+            catch (Exception ex)
+            {
+                Program.Log("[AutoPatch] SaveGame direct stream patch failed: " + ex);
+            }
+        }
+
+        private static void EnsureHarmonyPatchAllGuarded(string baseDir)
+        {
+            EnsureHarmonyPatched(baseDir);
+            EnsureMonoModPatched(baseDir);
+        }
+
+        private static void MakeNoOp(MethodDefinition m)
+        {
+            m.Body.Instructions.Clear();
+            m.Body.Variables.Clear();
+            m.Body.ExceptionHandlers.Clear();
+            m.Body.GetILProcessor().Emit(OpCodes.Ret);
+        }
+
+        private static void MakeReturnNull(MethodDefinition m)
+        {
+            m.Body.Instructions.Clear();
+            m.Body.Variables.Clear();
+            m.Body.ExceptionHandlers.Clear();
+            var il = m.Body.GetILProcessor();
+            il.Emit(OpCodes.Ldnull);
+            il.Emit(OpCodes.Ret);
+        }
+
+        private static void MakeReturnFalse(MethodDefinition m)
+        {
+            m.Body.Instructions.Clear();
+            m.Body.Variables.Clear();
+            m.Body.ExceptionHandlers.Clear();
+            var il = m.Body.GetILProcessor();
+            il.Emit(OpCodes.Ldc_I4_0);
+            il.Emit(OpCodes.Ret);
+        }
+
+        private static string ResolveFrameworkDir()
+        {
+            string fwDir = "/mono/framework_net9.0";
+            try
+            {
+                string coreLoc = typeof(object).Assembly.Location;
+                if (!string.IsNullOrEmpty(coreLoc))
+                {
+                    string d = Path.GetDirectoryName(coreLoc);
+                    if (!string.IsNullOrEmpty(d) && File.Exists(Path.Combine(d, "System.Private.CoreLib.dll")))
+                        fwDir = d;
+                }
+            }
+            catch { }
+            return fwDir;
+        }
+
+        private static void EnsureHarmonyPatched(string baseDir)
+        {
+            const string hVersion = "HARMONY-NX-3";
+            try
+            {
+                string intDir = Path.Combine(baseDir, "smapi-internal");
+                string hPath = Path.Combine(intDir, "0Harmony.dll");
+                string mmPath = Path.Combine(intDir, "MonoMod.Common.dll");
+                if (!File.Exists(hPath))
+                {
+                    Program.Log("[AutoPatch] 0Harmony.dll not found, skipping.");
+                    return;
+                }
+
+                string hStampPath = Path.Combine(baseDir, ".svpc_harmony_stamp.txt");
+                var fi = new FileInfo(hPath);
+                string curSig = $"{hVersion}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+                if (File.Exists(hStampPath))
+                {
+                    try
+                    {
+                        if (File.ReadAllText(hStampPath).Trim() == curSig)
+                            return;
+                    }
+                    catch { }
+                }
+
+                string fwDir = ResolveFrameworkDir();
+                bool patched = false;
+                string tmp = hPath + ".svpc_tmp";
+                if (File.Exists(tmp)) File.Delete(tmp);
+
+                byte[] raw = File.ReadAllBytes(hPath);
+                using (var ms = new MemoryStream(raw))
+                using (var resolver = new DefaultAssemblyResolver())
+                {
+                    resolver.AddSearchDirectory(intDir);
+                    resolver.AddSearchDirectory(baseDir);
+                    resolver.AddSearchDirectory(fwDir);
+                    using (var asm = AssemblyDefinition.ReadAssembly(ms, new ReaderParameters { AssemblyResolver = resolver }))
+                    {
+                        var hMod = asm.MainModule;
+
+                        // 1a) Switch native detour icall + 18-IL DetourMethod via DetourHelper.get_Runtime().GetMethodHandle()
+                        var mem = hMod.Types.FirstOrDefault(t => t.FullName == "HarmonyLib.Memory");
+                        var det = mem?.Methods.FirstOrDefault(m => m.Name == "DetourMethod" && m.HasBody);
+                        if (mem != null && det != null && (!mem.Methods.Any(m => m.Name == "SvpcHarmonyDetour") || det.Body.Instructions.Count != 18))
+                        {
+                            var icall = mem.Methods.FirstOrDefault(m => m.Name == "SvpcHarmonyDetour");
+                            if (icall == null)
+                            {
+                                icall = new MethodDefinition("SvpcHarmonyDetour",
+                                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+                                    hMod.TypeSystem.Int32);
+                                icall.ImplAttributes = MethodImplAttributes.InternalCall | MethodImplAttributes.Runtime;
+                                icall.Parameters.Add(new ParameterDefinition("orig", ParameterAttributes.None, hMod.TypeSystem.IntPtr));
+                                icall.Parameters.Add(new ParameterDefinition("repl", ParameterAttributes.None, hMod.TypeSystem.IntPtr));
+                                mem.Methods.Add(icall);
+                            }
+
+                            var mark = mem.Methods.FirstOrDefault(m => m.Name == "MarkForNoInlining");
+                            if (mark != null && mark.HasBody) MakeNoOp(mark);
+                            foreach (var n in new[] { "PadShortMethods", "DetourCompiledMethod" })
+                            {
+                                var m = mem.Methods.FirstOrDefault(x => x.Name == n);
+                                if (m != null && m.HasBody) MakeNoOp(m);
+                            }
+                            var wj = mem.Methods.FirstOrDefault(x => x.Name == "WriteJump");
+                            if (wj != null && wj.HasBody) MakeReturnNull(wj);
+
+                            var srb = hMod.Types.FirstOrDefault(t => t.FullName == "HarmonyLib.StructReturnBuffer");
+                            var hsrb = srb?.Methods.FirstOrDefault(m => m.Name == "HasStructReturnBuffer");
+                            if (hsrb != null && hsrb.HasBody) MakeReturnFalse(hsrb);
+
+                            if (File.Exists(mmPath))
+                            {
+                                using (var mmAsm = AssemblyDefinition.ReadAssembly(mmPath, new ReaderParameters { AssemblyResolver = resolver }))
+                                {
+                                    var dhType = mmAsm.MainModule.GetType("MonoMod.RuntimeDetour.DetourHelper");
+                                    var getRuntime = hMod.ImportReference(dhType.Methods.First(m => m.Name == "get_Runtime"));
+                                    var ilPlatDef = mmAsm.MainModule.GetType("MonoMod.RuntimeDetour.Platforms.DetourRuntimeILPlatform");
+                                    var ilPlatRef = hMod.ImportReference(ilPlatDef);
+                                    var getMethodHandle = hMod.ImportReference(ilPlatDef.Methods.First(m => m.Name == "GetMethodHandle" && m.Parameters.Count == 1));
+                                    var rmhType = hMod.ImportReference(typeof(RuntimeMethodHandle));
+                                    var getValue = hMod.ImportReference(typeof(RuntimeMethodHandle).GetProperty("Value").GetGetMethod());
+
+                                    det.Body.Instructions.Clear();
+                                    det.Body.Variables.Clear();
+                                    det.Body.ExceptionHandlers.Clear();
+                                    det.Body.InitLocals = true;
+                                    var v0 = new VariableDefinition(rmhType);
+                                    var v1 = new VariableDefinition(rmhType);
+                                    det.Body.Variables.Add(v0);
+                                    det.Body.Variables.Add(v1);
+                                    var il = det.Body.GetILProcessor();
+                                    il.Emit(OpCodes.Call, getRuntime);
+                                    il.Emit(OpCodes.Castclass, ilPlatRef);
+                                    il.Emit(OpCodes.Ldarg_0);
+                                    il.Emit(OpCodes.Callvirt, getMethodHandle);
+                                    il.Emit(OpCodes.Stloc, v0);
+                                    il.Emit(OpCodes.Ldloca_S, v0);
+                                    il.Emit(OpCodes.Call, getValue);
+                                    il.Emit(OpCodes.Call, getRuntime);
+                                    il.Emit(OpCodes.Castclass, ilPlatRef);
+                                    il.Emit(OpCodes.Ldarg_1);
+                                    il.Emit(OpCodes.Callvirt, getMethodHandle);
+                                    il.Emit(OpCodes.Stloc, v1);
+                                    il.Emit(OpCodes.Ldloca_S, v1);
+                                    il.Emit(OpCodes.Call, getValue);
+                                    il.Emit(OpCodes.Call, icall);
+                                    il.Emit(OpCodes.Pop);
+                                    il.Emit(OpCodes.Ldnull);
+                                    il.Emit(OpCodes.Ret);
+                                    patched = true;
+                                }
+                            }
+                        }
+
+                        // 1b) Replace BinaryFormatter in PatchInfoSerialization with in-memory cache
+                        var pis = hMod.Types.FirstOrDefault(t => t.FullName == "HarmonyLib.PatchInfoSerialization");
+                        var piType = hMod.Types.FirstOrDefault(t => t.FullName == "HarmonyLib.PatchInfo");
+                        if (pis != null && piType != null && !pis.Fields.Any(f => f.Name == "_svpcCache"))
+                        {
+                            var piArrType = new ArrayType(piType);
+                            var fCache = new FieldDefinition("_svpcCache", FieldAttributes.Private | FieldAttributes.Static, piArrType);
+                            var fCount = new FieldDefinition("_svpcCount", FieldAttributes.Private | FieldAttributes.Static, hMod.TypeSystem.Int32);
+                            pis.Fields.Add(fCache);
+                            pis.Fields.Add(fCount);
+
+                            var mSer = pis.Methods.FirstOrDefault(m => m.Name == "Serialize");
+                            var mDes = pis.Methods.FirstOrDefault(m => m.Name == "Deserialize");
+                            if (mSer != null && mSer.HasBody && mDes != null && mDes.HasBody)
+                            {
+                                mSer.Body.Instructions.Clear(); mSer.Body.Variables.Clear(); mSer.Body.ExceptionHandlers.Clear();
+                                mSer.Body.InitLocals = true;
+                                var vIdx = new VariableDefinition(hMod.TypeSystem.Int32);
+                                var vBuf = new VariableDefinition(new ArrayType(hMod.TypeSystem.Byte));
+                                mSer.Body.Variables.Add(vIdx); mSer.Body.Variables.Add(vBuf);
+                                var sil = mSer.Body.GetILProcessor();
+                                var lblReady = sil.Create(OpCodes.Ldsfld, fCount);
+                                sil.Emit(OpCodes.Ldsfld, fCache); sil.Emit(OpCodes.Brtrue_S, lblReady);
+                                sil.Emit(OpCodes.Ldc_I4, 8192); sil.Emit(OpCodes.Newarr, piType); sil.Emit(OpCodes.Stsfld, fCache);
+                                sil.Append(lblReady); sil.Emit(OpCodes.Stloc, vIdx);
+                                sil.Emit(OpCodes.Ldloc, vIdx); sil.Emit(OpCodes.Ldc_I4_1); sil.Emit(OpCodes.Add); sil.Emit(OpCodes.Stsfld, fCount);
+                                sil.Emit(OpCodes.Ldsfld, fCache); sil.Emit(OpCodes.Ldloc, vIdx); sil.Emit(OpCodes.Ldarg_0); sil.Emit(OpCodes.Stelem_Ref);
+                                sil.Emit(OpCodes.Ldc_I4_2); sil.Emit(OpCodes.Newarr, hMod.TypeSystem.Byte); sil.Emit(OpCodes.Stloc, vBuf);
+                                sil.Emit(OpCodes.Ldloc, vBuf); sil.Emit(OpCodes.Ldc_I4_0); sil.Emit(OpCodes.Ldloc, vIdx); sil.Emit(OpCodes.Ldc_I4, 255); sil.Emit(OpCodes.And); sil.Emit(OpCodes.Conv_U1); sil.Emit(OpCodes.Stelem_I1);
+                                sil.Emit(OpCodes.Ldloc, vBuf); sil.Emit(OpCodes.Ldc_I4_1); sil.Emit(OpCodes.Ldloc, vIdx); sil.Emit(OpCodes.Ldc_I4_8); sil.Emit(OpCodes.Shr); sil.Emit(OpCodes.Ldc_I4, 255); sil.Emit(OpCodes.And); sil.Emit(OpCodes.Conv_U1); sil.Emit(OpCodes.Stelem_I1);
+                                sil.Emit(OpCodes.Ldloc, vBuf); sil.Emit(OpCodes.Ret);
+
+                                mDes.Body.Instructions.Clear(); mDes.Body.Variables.Clear(); mDes.Body.ExceptionHandlers.Clear();
+                                var dil = mDes.Body.GetILProcessor();
+                                dil.Emit(OpCodes.Ldsfld, fCache);
+                                dil.Emit(OpCodes.Ldarg_0); dil.Emit(OpCodes.Ldc_I4_0); dil.Emit(OpCodes.Ldelem_U1);
+                                dil.Emit(OpCodes.Ldarg_0); dil.Emit(OpCodes.Ldc_I4_1); dil.Emit(OpCodes.Ldelem_U1); dil.Emit(OpCodes.Ldc_I4_8); dil.Emit(OpCodes.Shl);
+                                dil.Emit(OpCodes.Or); dil.Emit(OpCodes.Ldelem_Ref); dil.Emit(OpCodes.Ret);
+                                patched = true;
+                            }
+                        }
+
+                        // 1c) Per-type PatchAll try/catch guard
+                        var hType = hMod.GetType("HarmonyLib.Harmony");
+                        var target = hType?.Methods.FirstOrDefault(m =>
+                            m.HasBody
+                            && m.Name.Contains("PatchAll")
+                            && m.Parameters.Count == 1
+                            && m.Parameters[0].ParameterType.FullName == "System.Type"
+                            && m.Body.Instructions.Any(i => i.Operand is MethodReference mr && mr.Name == "CreateClassProcessor"));
+
+                        if (target != null && target.Body.ExceptionHandlers.Count == 0)
+                        {
+                            var body = target.Body;
+                            var il = body.GetILProcessor();
+                            var origRet = body.Instructions[body.Instructions.Count - 1];
+                            if (origRet.OpCode.Code == Code.Ret)
+                            {
+                                var exTypeRef = hMod.ImportReference(typeof(Exception));
+                                var strTypeRef = hMod.ImportReference(typeof(string));
+                                var fmtRef = hMod.ImportReference(typeof(string).GetMethod("Format", new[] { typeof(string), typeof(object), typeof(object) }));
+                                var appendRef = hMod.ImportReference(typeof(File).GetMethod("AppendAllText", new[] { typeof(string), typeof(string) }));
+
+                                var vEx = new VariableDefinition(exTypeRef);
+                                var vMsg = new VariableDefinition(strTypeRef);
+                                body.Variables.Add(vEx);
+                                body.Variables.Add(vMsg);
+                                body.InitLocals = true;
+
+                                var tryStart = body.Instructions[0];
+                                var finalRet = il.Create(OpCodes.Ret);
+                                var leaveTry = il.Create(OpCodes.Leave, finalRet);
+                                var catchStart = il.Create(OpCodes.Stloc, vEx);
+
+                                il.Replace(origRet, leaveTry);
+                                il.Append(catchStart);
+                                il.Append(il.Create(OpCodes.Ldstr, "[SVPC-NX] PatchAll skipped {0}: {1}\n"));
+                                il.Append(il.Create(OpCodes.Ldarg_1));
+                                il.Append(il.Create(OpCodes.Ldloc, vEx));
+                                il.Append(il.Create(OpCodes.Call, fmtRef));
+                                il.Append(il.Create(OpCodes.Stloc, vMsg));
+                                il.Append(il.Create(OpCodes.Ldstr, "/switch/SVPC-NX/boot.log"));
+                                il.Append(il.Create(OpCodes.Ldloc, vMsg));
+                                il.Append(il.Create(OpCodes.Call, appendRef));
+                                il.Append(il.Create(OpCodes.Leave, finalRet));
+                                il.Append(finalRet);
+
+                                body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                                {
+                                    CatchType = exTypeRef,
+                                    TryStart = tryStart,
+                                    TryEnd = catchStart,
+                                    HandlerStart = catchStart,
+                                    HandlerEnd = finalRet
+                                });
+                                patched = true;
+                            }
+                        }
+
+                        if (patched)
+                            asm.Write(tmp);
+                    }
+                }
+
+                if (patched)
+                {
+                    SafeReplace(tmp, hPath);
+                    Program.Log("[AutoPatch] Patched 0Harmony.dll (18-IL DetourHelper handle + no-BinaryFormatter + PatchAll guard).");
+                }
+                else
+                {
+                    Program.Log("[AutoPatch] 0Harmony.dll already patched.");
+                }
+
+                fi = new FileInfo(hPath);
+                string newSig = $"{hVersion}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+                try { File.WriteAllText(hStampPath, newSig); } catch { }
+            }
+            catch (Exception ex)
+            {
+                Program.Log("[AutoPatch] 0Harmony patch failed: " + ex);
+            }
+        }
+        private static void EnsureMonoModPatched(string baseDir)
+        {
+            const string mmVersion = "MONOMOD-NX-3";
+            try
+            {
+                string intDir = Path.Combine(baseDir, "smapi-internal");
+                string mmPath = Path.Combine(intDir, "MonoMod.Common.dll");
+                if (!File.Exists(mmPath))
+                {
+                    Program.Log("[AutoPatch] MonoMod.Common.dll not found, skipping.");
+                    return;
+                }
+
+                string mmStampPath = Path.Combine(baseDir, ".svpc_monomod_stamp.txt");
+                var fi = new FileInfo(mmPath);
+                string curSig = $"{mmVersion}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+                if (File.Exists(mmStampPath))
+                {
+                    try
+                    {
+                        if (File.ReadAllText(mmStampPath).Trim() == curSig)
+                            return;
+                    }
+                    catch { }
+                }
+
+                string fwDir = ResolveFrameworkDir();
+                bool patched = false;
+                string tmp = mmPath + ".svpc_tmp";
+                if (File.Exists(tmp)) File.Delete(tmp);
+
+                byte[] raw = File.ReadAllBytes(mmPath);
+                using (var ms = new MemoryStream(raw))
+                using (var resolver = new DefaultAssemblyResolver())
+                {
+                    resolver.AddSearchDirectory(intDir);
+                    resolver.AddSearchDirectory(baseDir);
+                    resolver.AddSearchDirectory(fwDir);
+                    using (var asm = AssemblyDefinition.ReadAssembly(ms, new ReaderParameters { AssemblyResolver = resolver }))
+                    {
+                        var mMod = asm.MainModule;
+
+                        // 2a) Skip _HookSelftest in DetourRuntimeILPlatform..ctor
+                        var ilp = mMod.Types.FirstOrDefault(t => t.Name == "DetourRuntimeILPlatform");
+                        var ctor = ilp?.Methods.FirstOrDefault(m => m.Name == ".ctor" && !m.IsStatic && m.HasBody);
+                        if (ctor != null)
+                        {
+                            var cIns = ctor.Body.Instructions;
+                            int cut = -1;
+                            for (int i = 0; i < cIns.Count; i++)
+                            {
+                                if (cIns[i].OpCode == OpCodes.Ldstr && cIns[i].Operand is string s && s.Contains("Selftest"))
+                                {
+                                    cut = i;
+                                    break;
+                                }
+                            }
+                            if (cut > 0)
+                            {
+                                int retIdx = cut;
+                                for (int i = cut - 1; i >= 0; i--)
+                                {
+                                    if (cIns[i].OpCode == OpCodes.Stfld || (cIns[i].OpCode == OpCodes.Call && cIns[i].Operand?.ToString()?.Contains("::.ctor") == true))
+                                    {
+                                        retIdx = i + 1;
+                                        break;
+                                    }
+                                }
+                                while (cIns.Count > retIdx) cIns.RemoveAt(cIns.Count - 1);
+                                ctor.Body.ExceptionHandlers.Clear();
+                                ctor.Body.GetILProcessor().Emit(OpCodes.Ret);
+                                patched = true;
+                            }
+                        }
+
+                        // 2b) Fix .NET 9 abstract LocalBuilder -> RuntimeLocalBuilder in CecilILGenerator..cctor
+                        var cil = mMod.Types.FirstOrDefault(t => t.FullName == "MonoMod.Utils.Cil.CecilILGenerator");
+                        var cctor = cil?.Methods.FirstOrDefault(m => m.Name == ".cctor" && m.HasBody);
+                        if (cctor != null)
+                        {
+                            var getTypeStr = mMod.ImportReference(typeof(Type).GetMethod("GetType", new[] { typeof(string) }));
+                            var ccIns = cctor.Body.Instructions;
+                            for (int i = 0; i < ccIns.Count - 1; i++)
+                            {
+                                if (ccIns[i].OpCode == OpCodes.Ldtoken && ccIns[i].Operand?.ToString() == "System.Reflection.Emit.LocalBuilder"
+                                    && ccIns[i + 1].OpCode == OpCodes.Call && ccIns[i + 1].Operand?.ToString()?.Contains("GetTypeFromHandle") == true)
+                                {
+                                    ccIns[i].OpCode = OpCodes.Ldstr;
+                                    ccIns[i].Operand = "System.Reflection.Emit.RuntimeLocalBuilder";
+                                    ccIns[i + 1].Operand = getTypeStr;
+                                    patched = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        // 2c) Fix .NET 9 Mono DynamicMethod field name: m_returnType -> _returnType
+                        var dmdGen = mMod.Types.FirstOrDefault(t => t.FullName == "MonoMod.Utils.DMDEmitDynamicMethodGenerator");
+                        var dmdCctor = dmdGen?.Methods.FirstOrDefault(m => m.Name == ".cctor" && m.HasBody);
+                        if (dmdCctor != null)
+                        {
+                            foreach (var ins in dmdCctor.Body.Instructions)
+                            {
+                                if (ins.OpCode == OpCodes.Ldstr && ins.Operand is string s && s == "m_returnType")
+                                {
+                                    ins.Operand = "_returnType";
+                                    patched = true;
+                                }
+                            }
+                        }
+
+                        // 2d) Fix .NET 9 Mono DynamicMethod field name: mhandle -> _mhandle
+                        var monoPlat = mMod.Types.FirstOrDefault(t => t.FullName == "MonoMod.RuntimeDetour.Platforms.DetourRuntimeMonoPlatform");
+                        var mpCctor = monoPlat?.Methods.FirstOrDefault(m => m.Name == ".cctor" && m.HasBody);
+                        if (mpCctor != null)
+                        {
+                            foreach (var ins in mpCctor.Body.Instructions)
+                            {
+                                if (ins.OpCode == OpCodes.Ldstr && ins.Operand is string s && s == "mhandle")
+                                {
+                                    ins.Operand = "_mhandle";
+                                    patched = true;
+                                }
+                            }
+                        }
+
+                        // 2e) Force DynamicMethodDefinition.Generate(object) to use "dynamicmethod" (skipVisibility)
+                        var dmdDef = mMod.Types.FirstOrDefault(t => t.FullName == "MonoMod.Utils.DynamicMethodDefinition");
+                        var genMeth = dmdDef?.Methods.FirstOrDefault(m => m.Name == "Generate" && m.Parameters.Count == 1 && m.HasBody);
+                        if (genMeth != null)
+                        {
+                            var gIns = genMeth.Body.Instructions;
+                            for (int i = 0; i < gIns.Count - 1; i++)
+                            {
+                                if (gIns[i].OpCode == OpCodes.Ldstr && gIns[i].Operand is string s && s == "MONOMOD_DMD_TYPE"
+                                    && gIns[i + 1].OpCode == OpCodes.Call && gIns[i + 1].Operand?.ToString()?.Contains("GetEnvironmentVariable") == true)
+                                {
+                                    gIns[i].Operand = "dynamicmethod";
+                                    gIns[i + 1].OpCode = OpCodes.Nop;
+                                    gIns[i + 1].Operand = null;
+                                    patched = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        // 2f) Make DetourRuntime*Platform.GetMethodHandle public for 18-IL DetourMethod
+                        foreach (var pt in mMod.Types)
+                        {
+                            if (pt.Namespace != "MonoMod.RuntimeDetour.Platforms") continue;
+                            foreach (var gm in pt.Methods)
+                            {
+                                if (gm.Name == "GetMethodHandle" && gm.Parameters.Count == 1 && !gm.IsPublic)
+                                {
+                                    gm.IsFamily = false;
+                                    gm.IsAssembly = false;
+                                    gm.IsFamilyOrAssembly = false;
+                                    gm.IsPublic = true;
+                                    patched = true;
+                                }
+                            }
+                        }
+
+                        if (patched)
+                            asm.Write(tmp);
+                    }
+                }
+
+                if (patched)
+                {
+                    SafeReplace(tmp, mmPath);
+                    Program.Log("[AutoPatch] Patched MonoMod.Common.dll (skip _HookSelftest + RuntimeLocalBuilder + _returnType + _mhandle + dynamicmethod).");
+                }
+                else
+                {
+                    Program.Log("[AutoPatch] MonoMod.Common.dll already patched.");
+                }
+
+                fi = new FileInfo(mmPath);
+                string newSig = $"{mmVersion}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+                try { File.WriteAllText(mmStampPath, newSig); } catch { }
+            }
+            catch (Exception ex)
+            {
+                Program.Log("[AutoPatch] MonoMod.Common patch failed: " + ex);
+            }
+        }
         private static void SafeReplace(string tmp, string dst)
         {
             string bak = dst + ".svpc_bak";
@@ -97,7 +887,23 @@ namespace SvpcNxLauncher
         {
             byte[] raw = File.ReadAllBytes(sdvPath);
             using var ms = new MemoryStream(raw);
-            using var sdv = AssemblyDefinition.ReadAssembly(ms, new ReaderParameters { AssemblyResolver = resolver });
+            AssemblyDefinition sdv;
+            try
+            {
+                sdv = AssemblyDefinition.ReadAssembly(ms, new ReaderParameters
+                {
+                    AssemblyResolver = resolver,
+                    ReadSymbols = true,
+                    SymbolReaderProvider = new Mono.Cecil.Cil.EmbeddedPortablePdbReaderProvider()
+                });
+            }
+            catch
+            {
+                ms.Position = 0;
+                sdv = AssemblyDefinition.ReadAssembly(ms, new ReaderParameters { AssemblyResolver = resolver });
+            }
+            using var _sdvDisp = sdv;
+            bool hasSymbols = sdv.MainModule.HasSymbols;
 
             var prog = sdv.MainModule.Types.First(t => t.FullName == "StardewValley.Program");
             var getSdk = prog.Methods.First(m => m.Name == "get_sdk");
@@ -152,9 +958,12 @@ namespace SvpcNxLauncher
             PatchAppData("GetLocalAppDataFolder");
 
             string tmp = sdvPath + ".tmp";
-            sdv.Write(tmp);
+            if (hasSymbols)
+                sdv.Write(tmp, new WriterParameters { WriteSymbols = true, SymbolWriterProvider = new Mono.Cecil.Cil.EmbeddedPortablePdbWriterProvider() });
+            else
+                sdv.Write(tmp);
             SafeReplace(tmp, sdvPath);
-            Program.Log($"[AutoPatch] Patched Stardew Valley.dll (SDK={sdkPatches}, SD saves).");
+            Program.Log($"[AutoPatch] Patched Stardew Valley.dll (SDK={sdkPatches}, SD saves, pdb={hasSymbols}).");
         }
 
         private static void PatchSmapiToolkit(string tkPath, AssemblyDefinition bridgeAsm, DefaultAssemblyResolver resolver)

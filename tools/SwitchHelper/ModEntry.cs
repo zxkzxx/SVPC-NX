@@ -14,7 +14,7 @@ namespace SvpcSwitchHelper
     public sealed class ModEntry : Mod
     {
         internal const int SvpcTitleBtnId = 81190;
-        internal const string CurrentVersion = "1.0.1";
+        internal const string CurrentVersion = "1.0.2";
 
         private static readonly FieldInfo TextEntryTargetField =
             typeof(TextEntryMenu).GetField("_target", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
@@ -44,6 +44,7 @@ namespace SvpcSwitchHelper
         private int _currentFps;
         private string _overlayText = "";
         private int _overlayRefreshTicks;
+        private bool _drewOverlayThisFrame;
 
         public override void Entry(IModHelper helper)
         {
@@ -56,9 +57,18 @@ namespace SvpcSwitchHelper
             helper.Events.Display.Rendering += OnRendering;
             helper.Events.Display.RenderedActiveMenu += OnRenderedActiveMenu;
             helper.Events.Display.Rendered += OnRendered;
+            helper.Events.Display.RenderedStep += OnRenderedStep;
             helper.Events.Input.ButtonPressed += OnButtonPressed;
             helper.Events.GameLoop.ReturnedToTitle += OnReturnedToTitle;
+            helper.Events.Player.Warped += OnPlayerWarped;
+            helper.Events.GameLoop.DayEnding += OnDayEnding;
+            helper.Events.GameLoop.Saved += OnSaved;
+            helper.Events.GameLoop.DayStarted += OnDayStartedPre;
+            helper.Events.GameLoop.DayStarted += OnDayStarted;
             ApplySwitchDeleteSavePatch();
+            helper.Events.GameLoop.GameLaunched += (_, _) => ApplySpaceCoreStreamSavePatch();
+            helper.Events.GameLoop.GameLaunched += (_, _) => ApplyGmcmScissorReusePatch();
+                ApplyMapTileSheetCleanupPatch();
         }
 
         private void ApplySwitchDeleteSavePatch()
@@ -112,6 +122,102 @@ namespace SvpcSwitchHelper
             }
         }
 
+        private static System.Reflection.MethodInfo _scFindAndRemove;
+        private static System.Reflection.FieldInfo _scSerializerMgrField;
+        private static System.Reflection.FieldInfo _scFilenameField;
+        private static System.Reflection.FieldInfo _scFarmerFilenameField;
+        private static System.Reflection.MethodInfo _jsonSerializeObj;
+
+        private void ApplySpaceCoreStreamSavePatch()
+        {
+            try
+            {
+                Type patcherType = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    patcherType = asm.GetType("SpaceCore.Patches.SaveGamePatcher", false);
+                    if (patcherType != null) break;
+                }
+                if (patcherType == null) return;
+
+                var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                var target = patcherType.GetMethod("SerializeProxy", flags, null, new[] { typeof(System.Xml.XmlWriter), typeof(object) }, null);
+                _scFindAndRemove = patcherType.GetMethod("FindAndRemoveModNodes", flags);
+                _scSerializerMgrField = patcherType.GetField("SerializerManager", flags);
+                if (target == null || _scFindAndRemove == null || _scSerializerMgrField == null) return;
+
+                var mgrType = _scSerializerMgrField.FieldType;
+                var instFlags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                _scFilenameField = mgrType.GetField("Filename", instFlags);
+                _scFarmerFilenameField = mgrType.GetField("FarmerFilename", instFlags);
+
+                Type jsonConv = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    jsonConv = asm.GetType("Newtonsoft.Json.JsonConvert", false);
+                    if (jsonConv != null) break;
+                }
+                if (jsonConv != null)
+                {
+                    _jsonSerializeObj = jsonConv.GetMethod("SerializeObject", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public, null, new[] { typeof(object) }, null);
+                }
+
+                if (_scFilenameField == null || _scFarmerFilenameField == null || _jsonSerializeObj == null) return;
+
+                var harmony = new HarmonyLib.Harmony("SVPC-NX.SwitchHelper.SpaceCoreSave");
+                var prefix = typeof(ModEntry).GetMethod(nameof(SpaceCore_SerializeProxy_Prefix), flags);
+                harmony.Patch(target, prefix: new HarmonyLib.HarmonyMethod(prefix));
+                this.Monitor.Log("[SwitchFS] Patched SpaceCore SaveGamePatcher.SerializeProxy (temp FileStream, 0 MemoryStream).", LogLevel.Info);
+            }
+            catch (Exception ex)
+            {
+                this.Monitor.Log($"[SwitchFS] Failed patching SpaceCore SerializeProxy: {ex}", LogLevel.Warn);
+            }
+        }
+
+        private static bool SpaceCore_SerializeProxy_Prefix(System.Xml.XmlWriter origWriter, object obj)
+        {
+            string savePath = StardewModdingAPI.Constants.CurrentSavePath;
+            if (string.IsNullOrEmpty(savePath)) return true;
+            string tmpFile = System.IO.Path.Combine(savePath, "_svpc_sc_tmp.xml");
+            try
+            {
+                var serializer = StardewValley.SaveSerialization.SaveSerializer.GetSerializer(obj.GetType());
+                using (var fs = new System.IO.FileStream(tmpFile, System.IO.FileMode.Create, System.IO.FileAccess.Write, System.IO.FileShare.None, 65536))
+                using (var writer = System.Xml.XmlWriter.Create(fs, new System.Xml.XmlWriterSettings { CloseOutput = false }))
+                {
+                    serializer.Serialize(writer, obj);
+                    writer.Flush();
+                }
+
+                var doc = new System.Xml.XmlDocument();
+                doc.Load(tmpFile);
+                var modNodes = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>();
+                _scFindAndRemove.Invoke(null, new object[] { doc, modNodes, "/1" });
+                doc.WriteContentTo(origWriter);
+                origWriter.Flush();
+                doc = null;
+                System.GC.Collect(System.GC.MaxGeneration, System.GCCollectionMode.Forced, true, true);
+
+                object mgr = _scSerializerMgrField.GetValue(null);
+                string filename = (serializer == StardewValley.SaveGame.farmerSerializer)
+                    ? (string)_scFarmerFilenameField.GetValue(mgr)
+                    : (string)_scFilenameField.GetValue(mgr);
+                string json = (string)_jsonSerializeObj.Invoke(null, new object[] { modNodes });
+                System.IO.File.WriteAllText(System.IO.Path.Combine(savePath, filename), json);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                System.Console.WriteLine("[SwitchFS] SpaceCore temp FileStream save failed, fallback: " + ex);
+                return true;
+            }
+            finally
+            {
+                try { if (System.IO.File.Exists(tmpFile)) System.IO.File.Delete(tmpFile); } catch { }
+            }
+        }
+
         private static void SafeDeleteDirectory(string dir)
         {
             if (!System.IO.Directory.Exists(dir))
@@ -145,6 +251,287 @@ namespace SvpcSwitchHelper
                     }
                 }, AssetEditPriority.Late);
             }
+        }
+
+        private static readonly System.Reflection.MethodInfo _clearInactiveMines =
+            typeof(StardewValley.Locations.MineShaft).GetMethod(
+                "clearInactiveMines",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                null,
+                new[] { typeof(bool) },
+                null);
+
+        private void TryClearInactiveMines()
+        {
+            try { _clearInactiveMines?.Invoke(null, new object[] { false }); } catch { }
+        }
+        private const long WarpGcThresholdBytes = 750L * 1024L * 1024L;
+
+        private void RunTransitionGc(string reason)
+        {
+            long beforeMb = GC.GetGCMemoryInfo().HeapSizeBytes / (1024 * 1024);
+            CleanSingleplayerNetDeltas();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            var info = GC.GetGCMemoryInfo();
+            long afterMb = info.HeapSizeBytes / (1024 * 1024);
+            long liveMb = GC.GetTotalMemory(false) / (1024 * 1024);
+            long fragMb = info.FragmentedBytes / (1024 * 1024);
+            long commitMb = info.TotalCommittedBytes / (1024 * 1024);
+            Monitor.Log($"[MemGuard] {reason}: Heap {beforeMb}->{afterMb} MB | Live {liveMb} MB | Frag {fragMb} MB | Commit {commitMb} MB | TileSheets={GetTileSheetCacheCount()}", LogLevel.Trace);
+        }
+
+        private void OnPlayerWarped(object sender, WarpedEventArgs e)
+        {
+            if (!e.IsLocalPlayer)
+                return;
+            if (e.OldLocation is StardewValley.Locations.MineShaft)
+            {
+                TryClearInactiveMines();
+            }
+            if (GC.GetGCMemoryInfo().HeapSizeBytes >= WarpGcThresholdBytes)
+                RunTransitionGc($"Warped({e.NewLocation?.Name ?? "?"})");
+        }
+
+        private static System.Reflection.FieldInfo _xnaTileSheetsField;
+
+        private static int GetTileSheetCacheCount()
+        {
+            try
+            {
+                var dev = Game1.mapDisplayDevice;
+                if (dev == null) return -1;
+                if (_xnaTileSheetsField == null)
+                    _xnaTileSheetsField = dev.GetType().GetField("m_tileSheetTextures", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                var dict = _xnaTileSheetsField?.GetValue(dev) as System.Collections.ICollection;
+                return dict != null ? dict.Count : -1;
+            }
+            catch { return -1; }
+        }
+
+        private static void ClearNetDictOutgoing(object netObj)
+        {
+            if (netObj == null) return;
+            try
+            {
+                var fOut = FindFieldInHierarchy(netObj.GetType(), "outgoingChanges");
+                if (fOut != null)
+                {
+                    if (fOut.GetValue(netObj) is System.Collections.IList list && list.Count > 0)
+                    {
+                        list.Clear();
+                        var mTrim = list.GetType().GetMethod("TrimExcess");
+                        if (mTrim != null) mTrim.Invoke(list, null);
+                    }
+                    return;
+                }
+                var fEl = FindFieldInHierarchy(netObj.GetType(), "elements");
+                if (fEl != null) { ClearNetDictOutgoing(fEl.GetValue(netObj)); return; }
+                var fBase = FindFieldInHierarchy(netObj.GetType(), "baseDict");
+                if (fBase != null) { ClearNetDictOutgoing(fBase.GetValue(netObj)); return; }
+            }
+            catch { }
+        }
+
+        private static void CleanNetFieldsTree(object netFieldsObj)
+        {
+            if (netFieldsObj == null) return;
+            try
+            {
+                var fFields = FindFieldInHierarchy(netFieldsObj.GetType(), "fields");
+                if (fFields != null && fFields.GetValue(netFieldsObj) is System.Collections.IEnumerable fields)
+                {
+                    foreach (var child in fields)
+                    {
+                        if (child != null) ClearNetDictOutgoing(child);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void CleanLocationNetDeltas(StardewValley.GameLocation loc)
+        {
+            if (loc == null) return;
+            ClearNetDictOutgoing(loc.characters);
+            ClearNetDictOutgoing(loc.objects);
+            ClearNetDictOutgoing(loc.resourceClumps);
+            ClearNetDictOutgoing(loc.terrainFeatures);
+            ClearNetDictOutgoing(loc.largeTerrainFeatures);
+            ClearNetDictOutgoing(loc.furniture);
+            ClearNetDictOutgoing(loc.debris);
+            ClearNetDictOutgoing(loc.buildings);
+            CleanNetFieldsTree(loc.NetFields);
+        }
+
+        private static void CleanSingleplayerNetDeltas()
+        {
+            if (Context.IsMultiplayer || Game1.server != null) return;
+            try
+            {
+                if (Game1.locations != null)
+                {
+                    foreach (var loc in Game1.locations)
+                    {
+                        if (loc == null) continue;
+                        CleanLocationNetDeltas(loc);
+                        if (loc.buildings != null)
+                        {
+                            foreach (var b in loc.buildings)
+                            {
+                                var indoors = b?.indoors?.Value;
+                                if (indoors != null) CleanLocationNetDeltas(indoors);
+                            }
+                        }
+                    }
+                }
+                CleanNetFieldsTree(Game1.player?.NetFields);
+                if (Game1.netWorldState?.Value != null)
+                    CleanNetFieldsTree(Game1.netWorldState.Value.NetFields);
+            }
+            catch { }
+        }
+
+        private static System.Reflection.FieldInfo FindFieldInHierarchy(System.Type t, string name)
+        {
+            while (t != null)
+            {
+                var f = t.GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                if (f != null) return f;
+                t = t.BaseType;
+            }
+            return null;
+        }
+
+        private void ApplyMapTileSheetCleanupPatch()
+        {
+            try
+            {
+                var target = HarmonyLib.AccessTools.Method(typeof(GameLocation), "loadMap", new[] { typeof(string), typeof(bool) });
+                if (target == null)
+                {
+                    Monitor.Log("[SwitchFS] GameLocation.loadMap(string,bool) not found.", LogLevel.Warn);
+                    return;
+                }
+                var harmony = new HarmonyLib.Harmony("zxkzxx.SvpcNxSwitchHelper.MapTileSheetFix");
+                var prefix = new HarmonyLib.HarmonyMethod(typeof(ModEntry), nameof(LoadMap_Prefix));
+                var postfix = new HarmonyLib.HarmonyMethod(typeof(ModEntry), nameof(LoadMap_Postfix));
+                harmony.Patch(target, prefix: prefix, postfix: postfix);
+                Monitor.Log("[SwitchFS] Patched GameLocation.loadMap (dispose old TileSheets from mapDisplayDevice).", LogLevel.Info);
+            }
+            catch (Exception ex)
+            {
+                Monitor.Log($"[SwitchFS] Failed to patch GameLocation.loadMap: {ex.Message}", LogLevel.Warn);
+            }
+        }
+
+        private static void LoadMap_Prefix(GameLocation __instance, out xTile.Map __state)
+        {
+            __state = __instance?.map;
+        }
+
+        private static void LoadMap_Postfix(GameLocation __instance, xTile.Map __state)
+        {
+            try
+            {
+                if (__state != null && !object.ReferenceEquals(__state, __instance?.map) && Game1.mapDisplayDevice != null)
+                {
+                    __state.DisposeTileSheets(Game1.mapDisplayDevice);
+                }
+            }
+            catch { }
+        }
+
+        private void ApplyGmcmScissorReusePatch()
+        {
+            try
+            {
+                if (!Helper.ModRegistry.IsLoaded("spacechase0.GenericModConfigMenu"))
+                    return;
+
+                Type tableType = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (asm.GetName().Name == "GenericModConfigMenu")
+                    {
+                        tableType = asm.GetType("SpaceShared.UI.Table");
+                        break;
+                    }
+                }
+                if (tableType == null)
+                    return;
+
+                var target = tableType.GetMethod(
+                    "InScissorRectangle",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public,
+                    null,
+                    new[] { typeof(SpriteBatch), typeof(Rectangle), typeof(Action<SpriteBatch>) },
+                    null
+                );
+                if (target == null)
+                    return;
+
+                var harmony = new HarmonyLib.Harmony("SVPC-NX.SwitchHelper.GmcmScissor");
+                var prefix = typeof(ModEntry).GetMethod(nameof(GmcmInScissorRectanglePrefix), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                harmony.Patch(target, prefix: new HarmonyLib.HarmonyMethod(prefix));
+                Monitor.Log("[SwitchFS] Patched GMCM Table.InScissorRectangle (reuse SpriteBatch, 0 alloc/frame).", LogLevel.Info);
+            }
+            catch (Exception ex)
+            {
+                Monitor.Log($"[SwitchFS] GMCM InScissorRectangle patch skipped: {ex.Message}", LogLevel.Trace);
+            }
+        }
+
+        private static bool GmcmInScissorRectanglePrefix(SpriteBatch spriteBatch, Rectangle area, Action<SpriteBatch> draw)
+        {
+            if (spriteBatch == null || draw == null)
+                return false;
+
+            spriteBatch.End();
+            var gd = Game1.graphics.GraphicsDevice;
+            Rectangle prevScissor = gd.ScissorRectangle;
+            try
+            {
+                gd.ScissorRectangle = area;
+                spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, Utility.ScissorEnabled);
+                draw(spriteBatch);
+                spriteBatch.End();
+            }
+            finally
+            {
+                gd.ScissorRectangle = prevScissor;
+                spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
+            }
+            return false;
+        }
+
+        private void OnDayEnding(object sender, DayEndingEventArgs e)
+        {
+            TryClearInactiveMines();
+            RunTransitionGc("DayEnding");
+        }
+
+        private void OnSaved(object sender, SavedEventArgs e)
+        {
+            RunTransitionGc("Saved");
+        }
+
+        [EventPriority(EventPriority.High + 1000)]
+        private void OnDayStartedPre(object sender, DayStartedEventArgs e)
+        {
+            var info = GC.GetGCMemoryInfo();
+            long heapMb = info.HeapSizeBytes / (1024 * 1024);
+            long liveMb = GC.GetTotalMemory(false) / (1024 * 1024);
+            long commitMb = info.TotalCommittedBytes / (1024 * 1024);
+            Monitor.Log($"[MemGuard] DayStarted(Pre): Heap {heapMb} MB | Live {liveMb} MB | Commit {commitMb} MB | TileSheets={GetTileSheetCacheCount()}", LogLevel.Trace);
+        }
+
+        [EventPriority(EventPriority.Low - 1000)]
+        private void OnDayStarted(object sender, DayStartedEventArgs e)
+        {
+            TryClearInactiveMines();
+            RunTransitionGc("DayStarted");
         }
 
         private void OnGameLaunched(object sender, GameLaunchedEventArgs e)
@@ -602,9 +989,32 @@ namespace SvpcSwitchHelper
             }
         }
 
-        private void OnRendered(object sender, RenderedEventArgs e)
+        private void DrawPerfOverlay(SpriteBatch b)
+        {
+            if (string.IsNullOrEmpty(_overlayText)) return;
+            Vector2 sz = Game1.smallFont.MeasureString(_overlayText) * 0.72f;
+            var bg = new Rectangle(12, 12, (int)sz.X + 18, (int)sz.Y + 10);
+            b.Draw(Game1.staminaRect, bg, Color.Black * 0.65f);
+            b.DrawString(Game1.smallFont, _overlayText, new Vector2(21, 17), Color.LightYellow, 0f, Vector2.Zero, 0.72f, SpriteEffects.None, 1f);
+        }
+
+        [EventPriority(EventPriority.Low - 1000)]
+        private void OnRenderedStep(object sender, RenderedStepEventArgs e)
         {
             if (!_config.ShowPerfOverlay) return;
+            if (e.Step != StardewValley.Mods.RenderSteps.Overlays) return;
+            DrawPerfOverlay(e.SpriteBatch);
+            _drewOverlayThisFrame = true;
+        }
+
+        [EventPriority(EventPriority.Low - 1000)]
+        private void OnRendered(object sender, RenderedEventArgs e)
+        {
+            if (!_config.ShowPerfOverlay)
+            {
+                _drewOverlayThisFrame = false;
+                return;
+            }
             _fpsFrames++;
             if (_fpsWatch.ElapsedMilliseconds >= 500)
             {
@@ -612,13 +1022,9 @@ namespace SvpcSwitchHelper
                 _fpsFrames = 0;
                 _fpsWatch.Restart();
             }
-            if (string.IsNullOrEmpty(_overlayText)) return;
-
-            var b = e.SpriteBatch;
-            Vector2 sz = Game1.smallFont.MeasureString(_overlayText) * 0.72f;
-            var bg = new Rectangle(12, 12, (int)sz.X + 18, (int)sz.Y + 10);
-            b.Draw(Game1.staminaRect, bg, Color.Black * 0.65f);
-            b.DrawString(Game1.smallFont, _overlayText, new Vector2(21, 17), Color.LightYellow, 0f, Vector2.Zero, 0.72f, SpriteEffects.None, 1f);
+            if (!_drewOverlayThisFrame)
+                DrawPerfOverlay(e.SpriteBatch);
+            _drewOverlayThisFrame = false;
         }
 
         protected override void Dispose(bool disposing)
