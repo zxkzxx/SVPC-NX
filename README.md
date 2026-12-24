@@ -33,6 +33,7 @@ Tested on a Switch Lite (Mariko) at stock clocks (docked mode is untested).
 - Heavy modpacks can cause longer load times or frame drops in busy areas due to Switch hardware and runtime overhead.
 - ARM64 JIT code cache is capped at 64 MB. Modpacks with a very large number of C# assemblies can run out of JIT space.
 - Mods that depend on Windows/x64 native DLLs, Steam/Galaxy online multiplayer, or Harmony hooks blocked by Switch HOS memory rules cannot run (unsupported patches are skipped where possible).
+
 ## Features
 
 - SMAPI 4.5.2 with Content Patcher, C#, and Harmony mods.
