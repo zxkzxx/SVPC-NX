@@ -8,7 +8,7 @@ No game files or SMAPI binaries are included. You need your own PC copy of Stard
 
 **Tested mods**
 
-18 mods have been tested across Content Patcher, C#, and Harmony mods, including Stardew Valley Expanded, Automate, Tractor Mod, and UI Info Suite 2. See [TESTED_MODS.md](TESTED_MODS.md) for the full list.
+30 mods have been tested together across Content Patcher, C#, and Harmony mods, including Stardew Valley Expanded, Immersive Farm 2 Remastered, and Automate. See [TESTED_MODS.md](TESTED_MODS.md) for the full list.
 
 **Performance**
 
@@ -23,14 +23,14 @@ Tested on a Switch Lite (Mariko) at stock clocks (docked mode is untested).
 
 **Known issues**
 
-- `Force 720p When Docked` sets the window to 1280x720, though the game can still see 1920x1080 as the display size.
-- Heavy modpacks can cause slow loading or frame drops in busy areas.
+- `Force 720p When Docked` sets the window to 1280x720, though the game can still see 1920x1080 as the display size (docked mode itself is untested).
 
 **Limitations**
 
-- Switch usable RAM is capped at ~3.1 GB (split 62% Native / 38% Managed). Very large modpacks can still hit Out-of-Memory limits.
-- ARM64 JIT code cache is capped at 64 MB. Modpacks with a large number of C# assemblies can run out of JIT space.
-- Mods that depend on Windows/x64 native DLLs, Steam/Galaxy online multiplayer, or unsupported Harmony IL patterns cannot run (unsupported patches are skipped where possible).
+- Switch usable RAM is capped at ~3.1 GB (shared dynamically between Native and Managed heaps, with background music loaded on demand to save ~450 MB). Very large texture-heavy modpacks can still hit Out-of-Memory limits.
+- Heavy modpacks can cause longer load times or frame drops in busy areas due to Switch hardware and runtime overhead.
+- ARM64 JIT code cache is capped at 64 MB. Modpacks with a very large number of C# assemblies can run out of JIT space.
+- Mods that depend on Windows/x64 native DLLs, Steam/Galaxy online multiplayer, or Harmony hooks blocked by Switch HOS memory rules cannot run (unsupported patches are skipped where possible).
 ## Features
 
 - SMAPI 4.5.2 with Content Patcher, C#, and Harmony mods.
@@ -106,7 +106,7 @@ From `1.0.0` or later, use `Switch Settings` > `Check for Update` (or extract th
 
 If upgrading from `0.1.0` or `0.2.0`:
 1. Back up `sdmc:/switch/SVPC-NX/saves/` and `sdmc:/switch/SVPC-NX/Mods/`.
-2. Extract `SVPC-NX-1.0.2a.zip` to `sdmc:/`, overwriting existing files.
+2. Extract `SVPC-NX-1.1.0.zip` to `sdmc:/`, overwriting existing files.
 3. Delete `sdmc:/switch/SVPC-NX/SVPC-NX.XmlSerializers.dll`, `sdmc:/mono/lib_net9.0/`, and (if present) `sdmc:/mono/mono/` and `sdmc:/mono/mono_nx.nro`.
 4. Replace `Stardew Valley.dll`, `StardewModdingAPI.dll`, and `smapi-internal/SMAPI.Toolkit.dll` with fresh copies from your PC folder and delete `sdmc:/switch/SVPC-NX/.svpc_patch_stamp.txt` if present.
 

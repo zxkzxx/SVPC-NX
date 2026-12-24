@@ -58,7 +58,7 @@ MONO_NX_USE_OPENAL                      :=      1
 TARGET := SVPC-NX
 APP_TITLE := SVPC-NX
 APP_AUTHOR := zxkzxx
-APP_VERSION := 1.0.2a
+APP_VERSION := 1.1.0
 ICON := icon.jpg
 BUILD		:=	build
 SOURCES		:=	source \
@@ -90,7 +90,7 @@ CFLAGS	+=	$(INCLUDE) -D__SWITCH__ \
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=c++17
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS    =    -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=mono_aot_get_method -Wl,--wrap=mono_jit_compile_method_inner -Wl,--wrap=mono_interp_get_imethod -Wl,--wrap=mono_codeman_enable_write_ex -Wl,--wrap=mono_codeman_disable_write_ex -Wl,--wrap=mono_arch_flush_icache -Wl,--wrap=nx_jit_new -Wl,--wrap=dlshim_getSymbol -Wl,--wrap=SDL_GameControllerGetButton -Wl,--wrap=SDL_PollEvent -Wl,--wrap=SDL_CreateWindow -Wl,--wrap=SDL_SetWindowSize -Wl,--wrap=rename
+LDFLAGS    =    -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=mono_aot_get_method -Wl,--wrap=mono_jit_compile_method_inner -Wl,--wrap=mono_interp_get_imethod -Wl,--wrap=mono_codeman_enable_write_ex -Wl,--wrap=mono_codeman_disable_write_ex -Wl,--wrap=mono_arch_flush_icache -Wl,--wrap=nx_jit_new -Wl,--wrap=dlshim_getSymbol -Wl,--wrap=SDL_GameControllerGetButton -Wl,--wrap=SDL_PollEvent -Wl,--wrap=SDL_CreateWindow -Wl,--wrap=SDL_SetWindowSize -Wl,--wrap=rename -Wl,--wrap=_sbrk_r -Wl,--wrap=mono_nx_fakemmap_init -Wl,--wrap=mono_nx_fakemmap_release -Wl,--wrap=mono_valloc -Wl,--wrap=mono_valloc_aligned -Wl,--wrap=mono_vfree
 
 AOT_FILES := $(AOT_DIR)/System_Collections.o $(AOT_DIR)/System_Collections_Concurrent.o $(AOT_DIR)/System_Collections_Immutable.o $(AOT_DIR)/System_Linq.o $(AOT_DIR)/System_Private_CoreLib.o $(AOT_DIR)/System_Private_Xml.o $(AOT_DIR)/System_Text_Json.o $(AOT_DIR)/System_Text_RegularExpressions.o
 

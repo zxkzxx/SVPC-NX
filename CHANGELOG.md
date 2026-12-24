@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Replaced the fixed 62/38 heap split with a dynamic shared heap so Native and Managed memory can grow into available RAM as needed
+- Loaded background music tracks on demand instead of keeping all music in RAM, freeing ~450 MB of memory
+- Reduced memory spikes during heavy day-start asset reloads (such as rainy days with large modpacks)
 ## 1.0.2a
 
 - Fixed startup crash (DllNotFoundException: /usr/lib/libSystem.dylib) introduced in 1.0.2 (#5)
