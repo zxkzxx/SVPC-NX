@@ -14,7 +14,7 @@ namespace SvpcSwitchHelper
     public sealed class ModEntry : Mod
     {
         internal const int SvpcTitleBtnId = 81190;
-        internal const string CurrentVersion = "1.0.2a";
+        internal const string CurrentVersion = "1.1.0";
 
         private static readonly FieldInfo TextEntryTargetField =
             typeof(TextEntryMenu).GetField("_target", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
@@ -65,10 +65,13 @@ namespace SvpcSwitchHelper
             helper.Events.GameLoop.Saved += OnSaved;
             helper.Events.GameLoop.DayStarted += OnDayStartedPre;
             helper.Events.GameLoop.DayStarted += OnDayStarted;
+            helper.Events.Content.AssetsInvalidated += OnAssetsInvalidated;
+            helper.Events.Content.AssetReady += OnAssetReady;
             ApplySwitchDeleteSavePatch();
             helper.Events.GameLoop.GameLaunched += (_, _) => ApplySpaceCoreStreamSavePatch();
             helper.Events.GameLoop.GameLaunched += (_, _) => ApplyGmcmScissorReusePatch();
                 ApplyMapTileSheetCleanupPatch();
+            LazyWaveBank.Install(Monitor);
         }
 
         private void ApplySwitchDeleteSavePatch()
@@ -280,6 +283,7 @@ namespace SvpcSwitchHelper
             long fragMb = info.FragmentedBytes / (1024 * 1024);
             long commitMb = info.TotalCommittedBytes / (1024 * 1024);
             Monitor.Log($"[MemGuard] {reason}: Heap {beforeMb}->{afterMb} MB | Live {liveMb} MB | Frag {fragMb} MB | Commit {commitMb} MB | TileSheets={GetTileSheetCacheCount()}", LogLevel.Trace);
+            LogNativeXray(reason);
         }
 
         private void OnPlayerWarped(object sender, WarpedEventArgs e)
@@ -295,6 +299,63 @@ namespace SvpcSwitchHelper
         }
 
         private static System.Reflection.FieldInfo _xnaTileSheetsField;
+
+        private void LogNativeXray(string reason)
+        {
+            try
+            {
+                var mi  = NativeBridge.TryGetNativeMallocInfo();
+                long brkMb  = mi.brk >= 0 ? mi.brk / (1024 * 1024) : -1;
+                long capMb  = mi.cap >= 0 ? mi.cap / (1024 * 1024) : -1;
+                long liveMb = mi.live >= 0 ? mi.live / (1024 * 1024) : -1;
+                long freeMb = mi.free >= 0 ? mi.free / (1024 * 1024) : -1;
+
+                int tsEntries = 0, tsUniq = 0;
+                long tsBytes = 0;
+                var seen = new System.Collections.Generic.HashSet<object>();
+                var dev = Game1.mapDisplayDevice;
+                if (dev != null)
+                {
+                    if (_xnaTileSheetsField == null)
+                        _xnaTileSheetsField = dev.GetType().GetField("m_tileSheetTextures", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                    if (_xnaTileSheetsField?.GetValue(dev) is System.Collections.IDictionary dict)
+                    {
+                        tsEntries = dict.Count;
+                        foreach (object val in dict.Values)
+                        {
+                            if (val is Microsoft.Xna.Framework.Graphics.Texture2D tex && !tex.IsDisposed && seen.Add(tex))
+                            {
+                                tsUniq++;
+                                tsBytes += (long)tex.Width * tex.Height * 4L;
+                            }
+                        }
+                    }
+                }
+
+                int cCnt = 0;
+                long cBytes = 0;
+                if (Game1.content != null)
+                {
+                    var fLoaded = FindFieldInHierarchy(Game1.content.GetType(), "loadedAssets");
+                    if (fLoaded?.GetValue(Game1.content) is System.Collections.IDictionary cdict)
+                    {
+                        foreach (object val in cdict.Values)
+                        {
+                            if (val is Microsoft.Xna.Framework.Graphics.Texture2D tex && !tex.IsDisposed)
+                            {
+                                cCnt++;
+                                cBytes += (long)tex.Width * tex.Height * 4L;
+                            }
+                        }
+                    }
+                }
+                Monitor.Log($"[MemXray] {reason}: N_brk={brkMb}/{capMb}MB N_live={liveMb}MB N_holes={freeMb}MB | TS={tsEntries}({tsUniq} uniq,{tsBytes/(1024*1024)}MB) | ContentTex={cCnt}({cBytes/(1024*1024)}MB)", LogLevel.Trace);
+            }
+            catch (Exception ex)
+            {
+                Monitor.Log($"[MemXray] {reason} err: {ex.Message}", LogLevel.Trace);
+            }
+        }
 
         private static int GetTileSheetCacheCount()
         {
@@ -517,19 +578,60 @@ namespace SvpcSwitchHelper
             RunTransitionGc("Saved");
         }
 
+        private bool _inDayStartedBurst;
+        private long _dayStartBaselineBytes;
+        private long _lastBurstGcMs;
+        private const long DayBurstStepBytes = 48L * 1024L * 1024L;
+
         [EventPriority(EventPriority.High + 1000)]
         private void OnDayStartedPre(object sender, DayStartedEventArgs e)
         {
             var info = GC.GetGCMemoryInfo();
+            _inDayStartedBurst = true;
+            _dayStartBaselineBytes = info.HeapSizeBytes;
+            _lastBurstGcMs = _fpsWatch.ElapsedMilliseconds;
             long heapMb = info.HeapSizeBytes / (1024 * 1024);
             long liveMb = GC.GetTotalMemory(false) / (1024 * 1024);
             long commitMb = info.TotalCommittedBytes / (1024 * 1024);
             Monitor.Log($"[MemGuard] DayStarted(Pre): Heap {heapMb} MB | Live {liveMb} MB | Commit {commitMb} MB | TileSheets={GetTileSheetCacheCount()}", LogLevel.Trace);
         }
 
+        private void OnAssetsInvalidated(object sender, AssetsInvalidatedEventArgs e)
+        {
+            int count = e.NamesWithoutLocale.Count;
+            if (count < 5)
+                return;
+            long nowMs = _fpsWatch.ElapsedMilliseconds;
+            if (nowMs - _lastBurstGcMs < 1500)
+                return;
+            long heapBytes = GC.GetGCMemoryInfo().HeapSizeBytes;
+            if (!_inDayStartedBurst && heapBytes < 760L * 1024L * 1024L)
+                return;
+            _lastBurstGcMs = nowMs;
+            RunTransitionGc($"Invalidated({count})");
+            _dayStartBaselineBytes = GC.GetGCMemoryInfo().HeapSizeBytes;
+        }
+
+        private void OnAssetReady(object sender, AssetReadyEventArgs e)
+        {
+            if (!_inDayStartedBurst)
+                return;
+            long nowMs = _fpsWatch.ElapsedMilliseconds;
+            if (nowMs - _lastBurstGcMs < 600)
+                return;
+            long heapBytes = GC.GetGCMemoryInfo().HeapSizeBytes;
+            if (heapBytes >= _dayStartBaselineBytes + DayBurstStepBytes)
+            {
+                _lastBurstGcMs = nowMs;
+                RunTransitionGc("DayBurst");
+                _dayStartBaselineBytes = GC.GetGCMemoryInfo().HeapSizeBytes;
+            }
+        }
+
         [EventPriority(EventPriority.Low - 1000)]
         private void OnDayStarted(object sender, DayStartedEventArgs e)
         {
+            _inDayStartedBurst = false;
             TryClearInactiveMines();
             RunTransitionGc("DayStarted");
         }
@@ -539,6 +641,7 @@ namespace SvpcSwitchHelper
             _hasGmcm = Helper.ModRegistry.IsLoaded("spacechase0.GenericModConfigMenu");
             ApplyConfig();
             Monitor.Log($"SVPC-NX Switch Settings {CurrentVersion} ready (Docked={NativeBridge.TryIsDocked()}, GMCM={_hasGmcm}).", LogLevel.Info);
+            LogNativeXray("GameLaunched");
         }
 
         private void OnReturnedToTitle(object sender, ReturnedToTitleEventArgs e)

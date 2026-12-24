@@ -272,6 +272,18 @@ static int64_t icall_get_native_used(void)
     return (int64_t)svpc_heap_get_used_bytes();
 }
 
+static int64_t icall_get_native_live(void)
+{
+    struct mallinfo mi = mallinfo();
+    return (int64_t)(uint32_t)mi.uordblks;
+}
+
+static int64_t icall_get_native_free(void)
+{
+    struct mallinfo mi = mallinfo();
+    return (int64_t)(uint32_t)mi.fordblks;
+}
+
 static int64_t icall_get_mono_total(void)
 {
     size_t libnx_sz = 0, mono_sz = 0;
@@ -500,6 +512,8 @@ void svpc_nx_bridge_init(void)
     mono_add_internal_call("SvpcSwitchHelper.NativeBridge::SetSwapAB", (const void *)icall_set_swap_ab);
     mono_add_internal_call("SvpcSwitchHelper.NativeBridge::GetNativeTotal", (const void *)icall_get_native_total);
     mono_add_internal_call("SvpcSwitchHelper.NativeBridge::GetNativeUsed", (const void *)icall_get_native_used);
+    mono_add_internal_call("SvpcSwitchHelper.NativeBridge::GetNativeLive", (const void *)icall_get_native_live);
+    mono_add_internal_call("SvpcSwitchHelper.NativeBridge::GetNativeFree", (const void *)icall_get_native_free);
     mono_add_internal_call("SvpcSwitchHelper.NativeBridge::GetMonoTotal", (const void *)icall_get_mono_total);
     mono_add_internal_call("SvpcSwitchHelper.NativeBridge::GetJitTotal", (const void *)icall_get_jit_total);
     mono_add_internal_call("SvpcSwitchHelper.NativeBridge::GetJitUsed", (const void *)icall_get_jit_used);

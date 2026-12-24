@@ -29,6 +29,12 @@ namespace SvpcSwitchHelper
         private static extern long GetNativeUsed();
 
         [MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern long GetNativeLive();
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        private static extern long GetNativeFree();
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
         private static extern long GetMonoTotal();
 
         [MethodImpl(MethodImplOptions.InternalCall)]
@@ -147,5 +153,10 @@ namespace SvpcSwitchHelper
             try { RestartApp(); }
             catch { }
         }
-    }
+
+        public static (long brk, long cap, long live, long free) TryGetNativeMallocInfo()
+        {
+            try { return (GetNativeUsed(), GetNativeTotal(), GetNativeLive(), GetNativeFree()); }
+            catch { return (-1, -1, -1, -1); }
+        }    }
 }
