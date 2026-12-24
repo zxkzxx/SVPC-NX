@@ -1,6 +1,7 @@
 # Tested Mods
 
-This is not a complete compatibility list, and it is not a limit on how many mods you can install. It is simply the set of mods I have personally tested running together on a Switch Lite with SVPC-NX. Other mods may work fine as well, though results still depend on your total modpack size, texture memory usage, and whether a mod relies on unsupported native libraries or Harmony hooks.
+>[!NOTE]
+>This is not a complete compatibility list, and it is not a limit on how many mods you can install. It is simply the set of mods I have personally tested running together on a Switch Lite with SVPC-NX. Other mods may work fine as well, though results still depend on your total modpack size, texture memory usage, and whether a mod relies on unsupported native libraries or Harmony hooks.
 
 ## C#, Framework, and Harmony Mods (23)
 
