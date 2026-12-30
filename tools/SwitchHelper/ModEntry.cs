@@ -14,7 +14,7 @@ namespace SvpcSwitchHelper
     public sealed class ModEntry : Mod
     {
         internal const int SvpcTitleBtnId = 81190;
-        internal const string CurrentVersion = "1.1.0";
+        internal const string CurrentVersion = "1.1.1";
 
         private static readonly FieldInfo TextEntryTargetField =
             typeof(TextEntryMenu).GetField("_target", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Fixed white backgrounds on wooden fences and other transparent textures (#11)
+
 ## 1.1.0
 
 - Replaced the fixed 62/38 heap split with a dynamic shared heap so Native and Managed memory can grow into available RAM as needed

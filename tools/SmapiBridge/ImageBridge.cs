@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -95,7 +95,7 @@ namespace SvpcSmapiBridge
                     for (int y = 0; y < h; y++)
                         new ReadOnlySpan<Color>(srcBase + (long)y * pitch, w).CopyTo(colors.AsSpan(y * w, w));
                 }
-                if (!forRawData) Premultiply(colors);
+                Premultiply(colors);
                 return new SimpleRawTextureData(w, h, colors);
             }
             catch (DllNotFoundException) { _nativeDisabled = true; return null; }
@@ -121,7 +121,7 @@ namespace SvpcSmapiBridge
             byte[] bytes = (byte[])_pData.GetValue(res);
             var colors = new Color[w * h];
             MemoryMarshal.Cast<byte, Color>(bytes.AsSpan(0, colors.Length * 4)).CopyTo(colors);
-            if (!forRawData) Premultiply(colors);
+            Premultiply(colors);
             return new SimpleRawTextureData(w, h, colors);
         }
     }
