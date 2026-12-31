@@ -9,6 +9,7 @@ No game files or SMAPI binaries are included. You need your own PC copy of Stard
 **Tested mods**
 
 30 mods have been tested together across Content Patcher, C#, and Harmony mods, including Stardew Valley Expanded, Immersive Farm 2 Remastered, and Automate. See [TESTED_MODS.md](TESTED_MODS.md) for the full list.
+
 >[!NOTE]
 >This is not a compatibility list or a mod count limit. It is just the set of mods I have personally tested together, and other mods may work depending on RAM and compatibility.
 
@@ -33,6 +34,7 @@ Tested on a Switch Lite (Mariko) at stock clocks (docked mode is untested).
 - Heavy modpacks can cause longer load times or frame drops in busy areas due to Switch hardware and runtime overhead.
 - ARM64 JIT code cache is capped at 64 MB. Modpacks with a very large number of C# assemblies can run out of JIT space.
 - Mods that depend on Windows/x64 native DLLs, Steam/Galaxy online multiplayer, or Harmony hooks blocked by Switch HOS memory rules cannot run (unsupported patches are skipped where possible).
+
 ## Features
 
 - SMAPI 4.5.2 with Content Patcher, C#, and Harmony mods.
